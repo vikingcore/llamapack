@@ -1,0 +1,15 @@
+{
+  "name": "llamapack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local GGUF chat, model comparisons and multi-agent rooms for llama.cpp on macOS.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --experimental-test-module-mocks --test test/*.test.js",
+    "release:source": "node scripts/release.mjs",
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "open": "node --disable-warning=ExperimentalWarning server/index.js --open"
+  }
+}

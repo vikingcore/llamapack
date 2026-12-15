@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 110">
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".1">
+      <stop stop-color="#053878"/><stop offset=".5" stop-color="#037dbd"/><stop offset=".8" stop-color="#00e3f9"/><stop offset="1" stop-color="#5283dd"/>
+    </linearGradient>
+    <linearGradient id="metal" x2=".05" y2="1">
+      <stop stop-color="white"/><stop offset=".18" stop-color="#6e8fb7"/><stop offset=".38" stop-color="#dfffff"/>
+      <stop offset=".49" stop-color="white"/><stop offset=".51" stop-color="#193972"/><stop offset=".64" stop-color="#76b8dc"/>
+      <stop offset=".84" stop-color="white"/><stop offset="1" stop-color="#536795"/>
+    </linearGradient>
+    <radialGradient id="globe" cx=".33" cy=".2" r=".84">
+      <stop stop-color="white"/><stop offset=".22" stop-color="#70ffff"/><stop offset=".6" stop-color="#0081d5"/>
+      <stop offset=".86" stop-color="#002677"/><stop offset="1" stop-color="#7cfaff"/>
+    </radialGradient>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#c7ffff"/></pattern>
+    <g id="orb"><circle r="43" fill="url(#globe)" stroke="white"/><ellipse cx="-7" cy="-25" rx="22" ry="10" fill="white" opacity=".7" transform="rotate(-14)"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h800v110H0z"/>
+  <path fill="url(#dots)" opacity=".35" d="M0 0h800v110H0z"/>
+  <path fill="#cff" opacity=".32" d="M0 85Q202 141 452 44T800 26V0Q664-37 451 26T0 85"/>
+  <path stroke="#fff" fill="none" d="M0 87Q226 149 460 31T800 26M266 110Q400 87 486 43T800 86"/>
+  <g transform="translate(610 55) rotate(-16)" stroke="url(#metal)" fill="none">
+    <ellipse rx="165" ry="32" stroke-width="13"/>
+    <ellipse rx="193" ry="47" stroke-width="4"/>
+    <ellipse rx="93" ry="45" stroke-width="9" transform="rotate(46)"/>
+  </g>
+  <use href="#orb" transform="translate(610 55)"/>
+  <use href="#orb" transform="translate(481 40) scale(.32)"/>
+  <use href="#orb" transform="translate(742 75) scale(.51)"/>
+  <path d="M452 96Q475 150 736 44L783 20Q672 101 519 110Z" fill="url(#metal)"/>
+  <path fill="white" d="M674 19l3 17 20 3-20 2-3 16-2-16-17-2 17-3zM531 54l2 8 9 2-9 1-2 9-1-9-8-1 8-2z"/>
+</svg>
