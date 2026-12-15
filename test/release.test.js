@@ -28,6 +28,10 @@ test('source export excludes synthetic app data, credentials, extra files and Gi
   for (const name of paths) {
     assert.deepEqual(fs.readFileSync(path.join(out, name)), fs.readFileSync(path.join(root, name)));
   }
+  const screenshot = path.join(tmp, 'docs/media/overview.png');
+  fs.appendFileSync(screenshot, 'SYNTHETIC_PRIVATE_MARKER');
+  assert.throws(() => exportSource(tmp), /Unexpected demo media contents/);
+  fs.copyFileSync(path.join(root, 'docs/media/overview.png'), screenshot);
   fs.appendFileSync(path.join(tmp, 'README.md'), 'nobody' + '@example.invalid');
   assert.throws(() => exportSource(tmp), /possible private content/);
   fs.unlinkSync(path.join(tmp, 'README.md'));

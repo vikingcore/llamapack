@@ -11,6 +11,9 @@ const files = (dir, names) => names.trim().split(/\s+/).map(name => dir + name);
 export const manifest = [
   '.gitignore', 'LICENSE', 'README.md', 'package.json', 'requirements-tts.txt',
   'docs/guide.md', 'docs/installation.md', 'docs/privacy.md', 'scripts/release.mjs',
+  ...files('docs/media/', `
+    banner.svg calculator.gif character.png compare.png dark.png ezboard.png
+    forum.png light.png overview.png room.png thinking.gif`),
   'public/index.html',
   ...files('public/css/', 'aero.svg app.css ezboard.svg orbit.svg retro.css stars.svg themes.css'),
   ...files('public/js/', `
@@ -33,6 +36,8 @@ export const manifest = [
 
 // Known KaTeX 0.19.0 bundle including binary fonts. Review before updating.
 const katexDigest = '1e4ddf04854d6d0094bd63e0ab0afaaa85f4104937fd61a3545619552e1c35a2';
+// Only reviewed demo captures may bypass text checks. Never include app attachments.
+const demoDigest = 'ceaf2165cf9d4a0dc74671dd327dd3c56e1836cce016d3e9ae742d94614b3f6e';
 const flags = [
   /\/(?:Users|home|Volumes)\/[^/\s]+\//i,
   /[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i,
@@ -43,6 +48,7 @@ const flags = [
 
 export function exportSource(source = root) {
   const hash = createHash('sha256');
+  const demos = createHash('sha256');
   const checked = new Map();
   for (const name of manifest) {
     const file = path.join(source, name);
@@ -51,7 +57,9 @@ export function exportSource(source = root) {
       throw new Error(`Unexpected source file: ${name}`);
     }
     const bytes = fs.readFileSync(file);
-    if (name.startsWith('public/vendor/katex/')) {
+    if (name.startsWith('docs/media/')) {
+      demos.update(name).update('\0').update(bytes);
+    } else if (name.startsWith('public/vendor/katex/')) {
       hash.update(name).update('\0').update(bytes);
     } else {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -62,6 +70,7 @@ export function exportSource(source = root) {
     checked.set(name, bytes);
   }
   if (hash.digest('hex') !== katexDigest) throw new Error('Unexpected KaTeX contents');
+  if (demos.digest('hex') !== demoDigest) throw new Error('Unexpected demo media contents');
   const dist = path.join(source, 'dist');
   fs.mkdirSync(dist, { recursive: true });
   if (fs.realpathSync(dist) !== dist) throw new Error('Refusing redirected output directory');

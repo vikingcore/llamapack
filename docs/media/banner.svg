@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 232" width="1200" height="232" role="img" aria-label="LlamaPack — Local chat for llama.cpp">
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".25">
+      <stop stop-color="#111116"/><stop offset=".45" stop-color="#1b1a29"/><stop offset="1" stop-color="#383157"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffe7a6"/><stop offset="1" stop-color="#fb9543"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1200" height="232" rx="22"/></clipPath>
+    <path id="spark" d="M0-8 2-2 8 0 2 2 0 8 -2 2 -8 0 -2-2Z"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0h1200v232H0z"/>
+    <circle fill="#f6b459" opacity=".06" cx="948" cy="135" r="168"/>
+    <circle fill="#f6b459" opacity=".10" cx="948" cy="135" r="132"/>
+    <circle fill="url(#sun)" cx="948" cy="135" r="103"/>
+    <g fill="#fff1d1">
+      <use href="#spark" x="591" y="57"/><use href="#spark" x="782" y="108"/><use href="#spark" x="1136" y="60"/>
+      <circle cx="536" cy="128" r="2"/><circle cx="676" cy="85" r="2"/><circle cx="772" cy="33" r="2.5"/>
+      <circle cx="715" cy="49" r="1.5"/><circle cx="833" cy="74" r="1.5"/><circle cx="1086" cy="31" r="1.5"/>
+      <circle cx="1173" cy="88" r="1.5"/><circle cx="1014" cy="19" r="1.5"/><circle cx="624" cy="138" r="1.5"/>
+    </g>
+    <path d="m620 232 104-70 37 6 72-51 22 7 35 29 74 28 84-66 34 6 33-20 43 31 42-12v112z" fill="#756388"/>
+    <path d="m470 232 109-58 53 18 81-52 84 49 60-18 51 21 80-20 82-28 43 22 87-44v110z" fill="#483f65"/>
+    <path d="m383 232 138-19 73 9 149-32 50 9 67-9 58 7 51-15 46 11 56-6 129-33v78z" fill="#191723"/>
+    <g fill="#191723" transform="translate(866 48)">
+      <path d="M30 84Q5 78 1 58q15 0 24 10l11 3 68-1 12-46L114 3q9 3 12 14l4 1 7-18q5 4 2 22l8 10 14 4q4 12-11 14l-14 1-4 43-13 16-2 34h-13l-4-33h-9l-8 36H70l4-40-22-4-4 9 4 38H39l-10-39-6 9-4 28H5l5-36Z"/>
+      <circle cx="138" cy="32" r="2.5" fill="#ffcf76"/>
+      <path d="M32 74V59q0-7 6-7h48q6 0 6 7v15Z"/>
+      <rect x="35" y="64" width="56" height="33" rx="6" fill="#ef8a3b"/>
+      <path fill="none" stroke="#191723" stroke-width="4" d="M35 78h56M46 64v33m33-33v33"/>
+      <path fill="#ffcf76" d="M56 75h14v7H56z"/>
+    </g>
+    <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+      <text x="61" y="122" fill="#f6f6fc" font-size="90" font-weight="750" letter-spacing="-4.5">Llama<tspan fill="#ffaf37">Pack</tspan></text>
+      <text x="66" y="171" fill="#d5d3e3" font-size="30" font-weight="500" letter-spacing=".2">Local chat for llama.cpp</text>
+    </g>
+  </g>
+</svg>
