@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { replyBudget } from '../server/tool-output.js';
 
 // Tools read their settings through settings.js; tests hand them a config
 // directly and never open the app's database.
@@ -15,6 +16,14 @@ test.mock.module('../server/settings.js', { namedExports: {
   resolveChat: () => ({ system: 'SYS', sampler: {}, thinking: {} }),
 } });
 const tools = await import('../server/tools.js');
+
+test('tool output scales up for large contexts and stays bounded', () => {
+  assert.equal(replyBudget(), 16 * 1024);
+  assert.equal(replyBudget(8192), 4096);
+  assert.equal(replyBudget(32768), 16 * 1024);
+  assert.equal(replyBudget(65536), 32 * 1024);
+  assert.equal(replyBudget(262144), 32 * 1024);
+});
 
 test('calculator evaluates without eval', () => {
   const cases = { '(17.5*3-4)^2/sqrt(2)': '1663.29192604606', '-2^2': '-4', '2^3^2': '512', '0.1+0.2': '0.3', '5!': '120',
@@ -218,7 +227,7 @@ test('a reply calls a tool, waits for approval, then answers from the result', a
     fs.rmSync(dir, { recursive: true, force: true });
   });
   // In-memory messages instead of the database.
-  let msgs = [], nextId = 1;
+  let msgs = [], nextId = 1, nCtx = 8192;
   const chat = { id: 1, title: 'Synthetic', modelPath: '/synthetic/model.gguf', tools: true };
   t.mock.module('../server/db.js', { namedExports: {
     IMAGE_DIR: dir,
@@ -231,7 +240,7 @@ test('a reply calls a tool, waits for approval, then answers from the result', a
   t.mock.module('../server/llama.js', { namedExports: {
     ensureLoaded: () => assert.fail('Unexpected model load'),
     baseUrl: () => 'http://synthetic.invalid',
-    getState: () => ({ status: 'ready', pid: 1, modelPath: '/synthetic/model.gguf', props: { nCtx: 8192, caps: { supports_parallel_tool_calls: true } } }),
+    getState: () => ({ status: 'ready', pid: 1, modelPath: '/synthetic/model.gguf', props: { nCtx, caps: { supports_parallel_tool_calls: true } } }),
   } });
   Object.assign(cfg, { on: { calculator: true }, ask: { calculator: true } });
   const { generate, prewarm } = await import('../server/chat.js');
@@ -316,6 +325,14 @@ test('a reply calls a tool, waits for approval, then answers from the result', a
     assert.equal(extracts, 2);
     assert.equal(msgs.at(-1).content, 'Answered from the excerpts.');
     assert.equal(bodies[2].tool_choice, 'none');
+    assert.equal(bodies[2].tools, undefined);
+    assert.equal(bodies[2].parallel_tool_calls, undefined);
+    assert.doesNotMatch(bodies[2].messages[0].content, /look it up|wikipedia/);
+    assert.match(bodies[2].messages[0].content, /^SYS\n\n.*[Aa]nswer/);
+    assert.equal(bodies[2].messages.at(-1).role, 'user');
+    assert.match(bodies[2].messages.at(-1).content, /final answer/);
+    assert.equal(msgs.filter(m => m.role === 'user').length, 1);
+    assert.equal(msgs.at(-1).stats.toolLimit, 'output');
     const results = msgs.filter((m) => m.role === 'tool');
     assert.match(results[0].content, /Final detail/);
     assert.match(results[1].content, /Final detail/);
@@ -336,6 +353,125 @@ test('a reply calls a tool, waits for approval, then answers from the result', a
     assert.ok(followUp.filter((m) => m.role === 'tool').reduce((n, m) => n + Buffer.byteLength(m.content), 0) <= 4096);
     assert.match(followUp.find((m) => m.tool_call_id === 'second').content, /Final detail/);
     assert.equal(bodies[4].tool_choice, undefined);
+    assert.ok(bodies[4].tools.length);
+  });
+
+  const structured = (name, args) => sse({ choices: [{
+    delta: { tool_calls: args.map((a, index) => ({ index, type: 'function', function: { name, arguments: JSON.stringify(a) } })) },
+    finish_reason: 'tool_calls',
+  }] });
+  const answer = (content) => sse({ choices: [{ delta: { content }, finish_reason: 'stop' }] });
+  const printedPage = (id, extra = '') => `<tool_call>
+<function=fetch_page>
+<parameter=url>
+https://example.org/printed-${id}
+</parameter>
+<parameter=focus>
+survey heights
+</parameter>
+${extra}</function>
+</tool_call>`;
+
+  await t.test('two printed page reads after several large lookups get a fresh structured batch and individual approvals', async (t) => {
+    nCtx = 65536;
+    t.after(() => { nCtx = 8192; });
+    msgs = []; bodies.length = 0;
+    Object.assign(cfg, { on: { web_search: true, fetch_page: true }, ask: { fetch_page: true }, search: 'tavily', tavilyKey: 'test-key' });
+    const pages = [], approvals = [];
+    const printed = printedPage(1) + printedPage(2, '<parameter=start>\n5408\n</parameter>\n');
+    const fetches = ['index', 'overview', 'east', 'west'].map((part) => ({ url: 'https://example.org/' + part }));
+    t.mock.method(https, 'get', (address, options, receive) => {
+      pages.push(address.href);
+      const res = Readable.from([Buffer.from('Survey report. '.repeat(900))]);
+      res.statusCode = 200;
+      res.headers = { 'content-type': 'text/plain' };
+      queueMicrotask(() => receive(res));
+      return new EventEmitter();
+    });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (url === 'https://api.tavily.com/search') {
+        return Response.json({ results: [{ title: 'Report', url: fetches[0].url, content: 'Details. '.repeat(900) }] });
+      }
+      bodies.push(JSON.parse(init.body));
+      switch (bodies.length) {
+        case 1: return structured('web_search', [{ query: 'east' }, { query: 'west' }]);
+        case 2: return structured('fetch_page', fetches.slice(0, 2));
+        case 3: return sse(
+          { choices: [{ delta: { reasoning_content: 'Check both measurements.' } }] },
+          { choices: [{ delta: { content: printed.slice(0, 6) } }] },
+          { choices: [{ delta: { content: printed.slice(6) }, finish_reason: 'stop' }] });
+        case 4: return structured('fetch_page', fetches.slice(2));
+        default: return answer('Here are the verified heights.');
+      }
+    });
+    await generate(1, { user: { content: 'Compare the surveys.' } }, (type, data) => {
+      if (type !== 'tool') return;
+      const i = data.tool.calls.findIndex(c => c.status === 'pending');
+      if (i < 0) return;
+      approvals.push(JSON.parse(data.tool.calls[i].arguments).url);
+      queueMicrotask(() => tools.answer(`${data.id}:${i}`, true));
+    });
+    assert.equal(bodies.length, 5);
+    assert.deepEqual(bodies[3].tool_choice, { type: 'function', function: { name: 'fetch_page' } });
+    assert.equal(bodies[3].parallel_tool_calls, true);
+    assert.deepEqual(bodies[3].messages, bodies[2].messages);
+    assert.deepEqual(approvals, fetches.map(a => a.url));
+    assert.deepEqual(pages, approvals);
+    assert.equal(bodies[4].messages.filter(m => m.role === 'tool').length, 6);
+    assert.ok(!msgs.some(m => m.content.includes('<tool_call>')));
+    assert.equal(msgs.at(-1).content, 'Here are the verified heights.');
+  });
+
+  await t.test('the eighth round leads directly to an answer without tool definitions', async (t) => {
+    msgs = []; bodies.length = 0;
+    Object.assign(cfg, { on: { calculator: true }, ask: {} });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return bodies.at(-1).tools && bodies.length <= 9
+        ? structured('calculator', [{ expression: '1+1' }]) : answer('Two.');
+    });
+    await generate(1, { user: { content: 'Calculate.' } }, () => {});
+    assert.equal(bodies.length, 9);
+    assert.equal(bodies[8].tools, undefined);
+    assert.equal(bodies[8].tool_choice, 'none');
+    assert.equal(msgs.filter(m => m.role === 'tool').length, 8);
+    assert.equal(msgs.at(-1).stats.toolLimit, 'rounds');
+    assert.equal(msgs.at(-1).content, 'Two.');
+  });
+
+  await t.test('a retry needs a successful prior lookup, complete markup and a valid structured response', async (t) => {
+    Object.assign(cfg, { on: { web_search: true, fetch_page: true, calculator: true }, ask: {} });
+    const page = printedPage(1);
+    const prior = { role: 'tool', content: 'Synthetic result', tool: { id: 'first', name: 'web_search', status: 'done' } };
+    const valid = { url: 'https://example.org/unexpected' };
+    const scenarios = [
+      { status: 'denied' }, { status: 'error' }, { disabled: true },
+      { text: page.slice(0, -1) }, { text: page + '\nAn example.' },
+      { text: '```xml\n' + page + '\n```' },
+      { retry: () => structured('calculator', [{ expression: '1+1' }]) },
+      { retry: () => structured('fetch_page', [valid, valid]) },
+      { retry: () => structured('fetch_page', [{}]) },
+      { retry: () => answer(page) },
+    ];
+    const get = t.mock.method(https, 'get', () => assert.fail('Unexpected network access'));
+    for (const { status = 'done', disabled, text = page, retry } of scenarios) {
+      cfg.on.fetch_page = !disabled;
+      msgs = [{ role: 'user', content: 'Research.' },
+        { role: 'assistant', content: '', tool: { calls: [{ id: 'first', name: 'web_search', arguments: '{"query":"sample"}', status }] } },
+        { ...prior, tool: { ...prior.tool, status } }];
+      bodies.length = 0;
+      const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+        bodies.push(JSON.parse(init.body));
+        return bodies.length === 2 && retry ? retry() : answer(text);
+      });
+      await generate(1, { mode: 'continue' }, () => {});
+      fetch.mock.restore();
+      assert.equal(bodies.length, retry ? 2 : 1);
+      assert.equal(msgs.length, 4);
+      assert.equal(msgs.at(-1).content, text);
+      assert.ok(!msgs.at(-1).tool);
+    }
+    assert.equal(get.mock.callCount(), 0);
   });
 
   await t.test('a printed follow-up search gets one structured retry', async (t) => {

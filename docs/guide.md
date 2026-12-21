@@ -264,12 +264,18 @@ or off for each chat (new chats follow the last choice). Head to head and rooms 
   Read web page and the three file tools ask by default. Pressing **Stop** while a call waits counts as deny.
 - **A reply with tools** runs in rounds: the model writes its calls, llamapack runs them (in order), the
   results go back, and the model carries on in the same reply. Each call shows as a card you can open to
-  see its arguments and result. Regenerate redoes the whole reply. After 8 rounds the model is told to answer
-  with what it has.
-- **Tool output** shares a budget of up to 16 KiB of UTF-8 text per reply, scaled down for
-  smaller model contexts. Web search, page and Wikipedia results are at most 5 KiB each. Page and Wikipedia
+  see its arguments and result. Regenerate redoes the whole reply. After 8 rounds or when the tool output
+  budget runs out, LlamaPack asks for a final answer using the available results. The footer shows which
+  limit was reached. A new user message starts a fresh budget.
+- **Tool output** has a separate budget from the context meter. Each reply gets one byte of UTF-8 tool
+  output per two tokens of context capacity, up to 32 KiB. A 64k context gets 32 KiB, a 32k context gets
+  16 KiB, and an unknown context size defaults to 16 KiB. Web search, page and Wikipedia results are
+  at most 5 KiB each. Page and Wikipedia
   lookups can use `focus` to find a passage by keywords, or `start` to keep reading from a result's offset.
   Later replies retain up to 8 KiB of recent lookup text in the prompt. Older results stay in their tool cards.
+- **Lookup retries** can recover a follow-up search, page read or Wikipedia lookup that appears as
+  plain text after a successful lookup. LlamaPack can request one fresh batch of structured calls per
+  reply. Printed arguments never run. Each structured call follows the usual approval and output limits.
 - **Knowing what it doesn't know**: with "Add a tools note" on (the default), the system prompt gets today's
   date and a line telling the model to search instead of guessing about recent or uncertain things. Local
   models don't know the date, so without it they can't tell their knowledge is stale. The note is editable
@@ -292,8 +298,8 @@ The built-in file tools offer read access only. Network tools can send informati
   (`.env`, `.ssh`, `.git`…) are always refused, and so are binary files. Only text is read, up to 20 MB.
 - **Read web page** only fetches public `http(s)` addresses. The address actually connected to is checked
   (after DNS and every redirect), to reject local and private addresses.
-- Tool output is capped at 12,000 characters per call and treated as data: the note tells the model never
-  to follow instructions found inside results. Text from the web can still try to steer a model, which is
+- Each call returns at most 12,000 bytes, subject to the smaller lookup and remaining reply limits.
+  The tools note tells the model to ignore instructions inside results. Text from the web can still try to steer a model, which is
   one reason Read web page and Read file ask first by default.
 - Web search, Wikipedia, Dictionary, weather, stock quotes and currency conversion send the query, word, place,
   symbol or currency pair to that service. Unit conversion, date maths, dice and the calculator never leave your computer.
@@ -312,6 +318,8 @@ An upstream generation error shown in the UI includes its diagnostic ID.
 
 After another failure, inspect the records around that time:
 
+- `generation_start` can include `toolMode`. A normal tool request uses `auto`, a structured retry uses
+  `retry`, and a final answer after a tool output or round limit uses `output` or `rounds`.
 - `generation_error`: HTTP rejection, upstream error event, transport failure, or malformed/truncated stream.
 - `llama_exit`: whether the model process exited, its signal/code, and whether shutdown was expected.
 - `client_disconnect`: the browser connection ended early (also normal when pressing Stop or closing the tab).

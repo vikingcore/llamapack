@@ -28,6 +28,8 @@ export function statsLine(st, lead = null) {
     st.ppTps && st.promptN >= 32 ? [' @ ', h('b', null, fmtNum(Math.round(st.ppTps))), ' tok/s'] : null);
   const used = (st.cacheN || 0) + (st.promptN || 0) + (st.predictedN || 0);
   if (st.nCtx && st.promptN != null) item(`Context after this reply: ${used.toLocaleString()} of ${st.nCtx.toLocaleString()} tokens`, 'ctx ', h('b', null, fmtPct(Math.min(100, (used / st.nCtx) * 100))));
+  if (st.toolLimit === 'output') item('This reply used its tool output budget. The model was asked to answer with the results it had.', 'tool output limit');
+  if (st.toolLimit === 'rounds') item('This reply reached the tool round limit. The model was asked to answer with the results it had.', 'tool round limit');
   if (st.finish === 'stopped') parts.push(h('span', { class: 'stop' }, 'stopped'));
   else if (st.finish === 'length') parts.push(h('span', { class: 'stop' }, 'hit max tokens'));
   else if (st.finish === 'error') parts.push(h('span', { class: 'err' }, 'error'));

@@ -4,7 +4,9 @@ export const MAX_RESULT_BYTES = 12000;
 export const MAX_LOOKUP_BYTES = 5 * 1024;
 export const MIN_RESULT_BYTES = 512;
 export const bytes = (text) => Buffer.byteLength(text);
-export const replyBudget = (nCtx) => Math.min(16 * 1024, nCtx > 0 ? Math.floor(nCtx / 2) : Infinity);
+// A 64k context can fit six full lookup excerpts. Keep the old fallback
+// when the server hasn't reported a context size.
+export const replyBudget = (nCtx) => nCtx > 0 ? Math.min(32 * 1024, Math.floor(nCtx / 2)) : 16 * 1024;
 
 export function clip(text, limit, marker = '\n[…result shortened]') {
   if (bytes(text) <= limit) return text;

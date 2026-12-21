@@ -9,6 +9,7 @@ const MAX_BYTES = 1024 * 1024;
 const enums = {
   event: ['generation_start', 'generation_phase', 'generation_end', 'generation_error', 'client_disconnect', 'llama_exit', 'llama_spawn_error'],
   phase: ['connecting', 'prompt', 'thinking', 'answer', 'tool_call'],
+  toolMode: ['auto', 'retry', 'output', 'rounds'],
   outcome: ['complete', 'error', 'stopped'],
   category: ['http', 'upstream', 'transport', 'protocol', 'internal'],
   code: ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'ENOENT', 'EACCES', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'STREAM_TRUNCATED', 'STREAM_INVALID_JSON', 'STREAM_NO_BODY'],
