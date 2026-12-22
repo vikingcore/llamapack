@@ -26,6 +26,13 @@ It counts only this browser's visits.
 
 Changes apply immediately and stay in this browser. Choose a mode or color to return to the modern layout.
 
+## Code highlighting
+
+Fenced code blocks get syntax colors locally, even offline. Put a language name such as `python`,
+`js`, `c++`, or `sql` after the opening triple backticks for the best results. LlamaPack tries
+to identify common languages when the label is missing or unfamiliar. Use `text` to keep a block
+plain. **Copy** copies just the original code.
+
 ## How settings layer
 
 For every request, blank fields inherit from the layer below:

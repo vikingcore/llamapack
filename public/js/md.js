@@ -1,6 +1,7 @@
-// Small, safe markdown renderer tuned for chat output. Input is escaped first;
+// Small, safe markdown renderer tuned for chat output. Prose is escaped first;
 // only a known set of constructs is turned into HTML. Single newlines are kept
 // as line breaks (important for roleplay / poetry style output).
+import hljs from '../vendor/highlight/highlight.min.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -125,6 +126,54 @@ function prose(s) {
   return maths.length ? out.replace(/\u0001(\d+)\u0001/g, (_, i) => maths[+i]) : out;
 }
 
+// All bundled grammars are available by name. Limit guessing to common ones,
+// including when a grammar asks Highlight.js to detect an embedded language.
+hljs.configure({ languages: ['javascript', 'python', 'json', 'xml', 'bash', 'sql',
+  'typescript', 'java', 'cpp', 'csharp', 'go', 'rust', 'php', 'ruby', 'yaml'] });
+hljs.registerAliases(['vue', 'svelte', 'svg'], { languageName: 'xml' });
+hljs.registerAliases(['shellscript', 'env'], { languageName: 'bash' });
+hljs.registerAliases(['plain', 'none', 'nohighlight'], { languageName: 'plaintext' });
+
+// These grammars normally leave assignment targets uncolored. Give the
+// grammar's own rules (strings, comments, function definitions) first pick.
+for (const name of ['javascript', 'typescript', 'python', 'java', 'csharp', 'go']) {
+  hljs.getLanguage(name).contains.push({
+    scope: 'variable', match: /\b[A-Za-z_]\w*(?=\s*:?=(?!=|>))/,
+  });
+}
+
+const codeCache = new Map();
+let cachedSize = 0;
+
+function highlight(code, lang, closed) {
+  if (!code || code.length > 100_000) return esc(code);
+  let language = lang.toLowerCase().replace(/^language-/, '');
+  // "shell" usually denotes a script. Keep the session grammar for prompts.
+  if (language === 'shell' && !/^\s*\$ /m.test(code)) language = 'bash';
+  const grammar = hljs.getLanguage(language);
+  if (grammar === hljs.getLanguage('plaintext')) return esc(code);
+  if (!closed && (!grammar || code.length > 16_384)) return esc(code);
+
+  const key = language + '\n' + code;
+  if (codeCache.has(key)) return codeCache.get(key);
+  let html;
+  try {
+    if (!grammar) language = hljs.highlightAuto(code.slice(0, 2048)).language;
+    // Highlight.js escapes the original source as it emits token spans.
+    html = language ? hljs.highlight(code, { language }).value : esc(code);
+  } catch {
+    return esc(code);
+  }
+  // Streaming re-renders earlier fences on every tick. Only retain complete
+  // blocks and bound the amount of source and generated markup kept in memory.
+  if (closed) {
+    const size = key.length + html.length;
+    if (size + cachedSize > 1_000_000) { codeCache.clear(); cachedSize = 0; }
+    if (size <= 1_000_000) { codeCache.set(key, html); cachedSize += size; }
+  }
+  return html;
+}
+
 export function renderMarkdown(src) {
   if (!src) return '';
   let out = '';
@@ -137,7 +186,7 @@ export function renderMarkdown(src) {
     const rest = src.slice(re.lastIndex);
     const cm = close.exec(rest);
     const code = cm ? rest.slice(0, cm.index).replace(/\n$/, '') : rest;
-    out += `<div class="code"><div class="code-head"><span>${esc(lang || 'text')}</span><button class="code-copy" type="button">Copy</button></div><pre><code>${esc(code)}</code></pre></div>`;
+    out += `<div class="code"><div class="code-head"><span>${esc(lang || 'code')}</span><button class="code-copy" type="button">Copy</button></div><pre><code>${highlight(code, lang, !!cm)}</code></pre></div>`;
     if (!cm) { last = src.length; break; }
     last = re.lastIndex + cm.index + cm[0].length;
     re.lastIndex = last;

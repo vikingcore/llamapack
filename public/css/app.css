@@ -213,6 +213,18 @@ label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .code-copy:hover { background: var(--surface-3); color: var(--text); }
 .code pre { margin: 0; padding: 11px 13px; overflow-x: auto; }
 .code pre code { font-family: var(--mono); font-size: 12.5px; line-height: 1.55; background: none; border: 0; padding: 0; }
+/* The active theme (including retro skins) sets the browser color scheme. */
+.code :is(.hljs-comment, .hljs-quote) { color: light-dark(#586475, #a3afc2); font-style: italic; }
+.code :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-doctag) { color: light-dark(#ac174e, #ff8eaa); }
+.code :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) { color: light-dark(#6931ae, #c6a2ff); }
+.code :is(.hljs-title.class_, .hljs-type, .hljs-built_in, .hljs-meta) { color: light-dark(#8e4100, #ffbf78); }
+.code :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-link) { color: light-dark(#086237, #8adca4); }
+.code :is(.hljs-variable, .hljs-params, .hljs-property, .hljs-attr, .hljs-attribute, .hljs-template-variable) { color: light-dark(#07529e, #8acaff); }
+.code :is(.hljs-number, .hljs-literal, .hljs-literal .hljs-keyword, .hljs-symbol, .hljs-bullet) { color: light-dark(#006368, #64dcda); }
+.code :is(.hljs-punctuation, .hljs-operator, .hljs-tag, .hljs-subst) { color: var(--text-2); }
+.code .hljs-deletion { color: var(--err); }
+.code .hljs-emphasis { font-style: italic; }
+.code .hljs-strong { font-weight: bold; }
 .raw { white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; }
 .edit-box textarea { min-height: 90px; font-size: 14px; }
 .edit-box .row { margin-top: 8px; justify-content: flex-end; }

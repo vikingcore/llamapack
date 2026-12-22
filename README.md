@@ -96,4 +96,4 @@ Tools and speech start disabled. Network tools can send model-generated queries 
 
 Run `npm test` for the synthetic test suite. The Node.js server uses built-in SQLite. The browser UI is plain JavaScript and CSS. The optional Python speech worker runs separately. The first release targets macOS. Planned Windows and Linux builds will omit the MLX worker and its dependencies.
 
-[MIT](LICENSE). Bundled [KaTeX](https://katex.org/) assets retain their [upstream license](public/vendor/katex/LICENSE). llama.cpp, MLX Audio, models and recordings have their own terms.
+[MIT](LICENSE). Bundled [KaTeX](public/vendor/katex/LICENSE) and [Highlight.js](public/vendor/highlight/LICENSE) retain their upstream licenses. llama.cpp, MLX Audio, models and recordings have their own terms.
