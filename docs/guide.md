@@ -33,11 +33,13 @@ For every request, blank fields inherit from the layer below:
 | Layer | Where you set it |
 |---|---|
 | llama-server / GGUF defaults | the model file (`general.sampling.*`) |
-| Recommended preset | Model tab → "Recommended preset" (auto-matched: Qwen3.8, Qwen3.6, Gemma 4) |
+| Recommended preset | Model tab → "Recommended preset" (Auto recognizes Qwen4, Muse Glimmer 1.5, Qwen3.8, Qwen3.6 and Gemma 4) |
 | Model defaults | Model tab: samplers, thinking, default system prompt, load settings |
 | Saved prompt | Prompts dialog, if "Override the model's sampler / thinking defaults" is ticked |
 | This chat | Chat tab |
 
+- [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices) switches temperature, top-p and presence penalty with thinking. Thinking uses 1.0, 0.95 and 0. Non-thinking uses 0.7, 0.80 and 1.5. Both use top-k 20, min-p 0 and repeat penalty 1.
+- [Muse Glimmer 1.5](https://dev.meta.ai/docs/muse-glimmer/settings) always reasons. All effort levels use temperature 1.0, top-p 0.95 and top-k 64.
 - A plain prompt with no overrides uses the model defaults.
 - A character card with overrides uses its own values.
 - Anything tweaked in a chat can be promoted with **Save as model defaults** or **Save to prompt**.

@@ -257,15 +257,12 @@ export async function generate(chatId, { mode = 'send', user = null }, emit, cli
         if (lookup) {
           retriedLookup = true;
           const parallel = lookup.count > 1 && !!body.parallel_tool_calls;
-          const retry = {
-            ...body,
-            chat_template_kwargs: { ...body.chat_template_kwargs, enable_thinking: false },
-            tool_choice: { type: 'function', function: { name: lookup.name } },
-            parallel_tool_calls: parallel,
-            max_tokens: +body.max_tokens > 0 ? Math.min(+body.max_tokens, 512) : 512,
-          };
-          delete retry.reasoning_effort;
-          delete retry.thinking_budget_tokens;
+          // Resolve the non-thinking preset too, keeping the user's sampler overrides.
+          const thinking = { ...chat.thinking, mode: 'off' };
+          const { body: retry } = buildBody({ ...chat, thinking }, history, st.modelPath);
+          retry.tool_choice = { type: 'function', function: { name: lookup.name } };
+          retry.parallel_tool_calls = parallel;
+          retry.max_tokens = +retry.max_tokens > 0 ? Math.min(+retry.max_tokens, 512) : 512;
           saved = await complete(chatId, target, retry, { mode, emit, signal,
             lookupRetry: { ...lookup, fallback: saved, maxCalls: parallel ? lookup.count : 1 } });
         }

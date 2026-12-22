@@ -13,7 +13,7 @@ import { replyBudget } from '../server/tool-output.js';
 const cfg = { on: {}, ask: {}, folders: [], search: 'duckduckgo', guide: true, guideText: '' };
 test.mock.module('../server/settings.js', { namedExports: {
   getSettings: () => ({ tools: cfg }),
-  resolveChat: () => ({ system: 'SYS', sampler: {}, thinking: {} }),
+  resolveChat: ({ thinking = {} }) => ({ system: 'SYS', sampler: { temperature: thinking.mode === 'off' ? 0.7 : 1 }, thinking }),
 } });
 const tools = await import('../server/tools.js');
 
@@ -512,6 +512,8 @@ ${extra}</function>
       assert.deepEqual(bodies[2].tool_choice, { type: 'function', function: { name: 'web_search' } });
       assert.equal(bodies[2].parallel_tool_calls, false);
       assert.equal(bodies[2].chat_template_kwargs.enable_thinking, false);
+      assert.equal(bodies[1].temperature, 1);
+      assert.equal(bodies[2].temperature, 0.7);
       assert.deepEqual(bodies[2].messages, bodies[1].messages);
       if (succeeds) {
         assert.deepEqual(queries, ['initial query', 'structured query']);

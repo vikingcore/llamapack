@@ -13,6 +13,7 @@ import {
 // ---------- reusable editors ----------
 
 const fmtVal = (v) => (Array.isArray(v) ? v.join(' | ') : v);
+const switchesWithThinking = (preset) => preset && JSON.stringify(preset.think) !== JSON.stringify(preset.noThink);
 
 /**
  * Sampler editor for one layer.
@@ -172,10 +173,11 @@ function chatTab() {
   for (const [k, v] of Object.entries(r.layers.model)) below[k] = { v, src: 'model' };
   for (const [k, v] of Object.entries(r.layers.prompt)) below[k] = { v, src: 'prompt' };
   const nChat = Object.keys(r.layers.chat).length + Object.keys(r.tl.chat).length;
+  const mode = switchesWithThinking(r.preset) ? (thinkingEffective(r.thinking) === false ? ' (non-thinking)' : ' (thinking)') : '';
   out.push(h('div', { class: 'sec' },
     h('div', { class: 'sec-title' }, 'Samplers', h('span', { class: 'grow' }), nChat ? h('span', { class: 'chip accent' }, `${nChat} chat override${nChat > 1 ? 's' : ''}`) : null),
     h('div', { class: 'help muted', style: { fontSize: '11.5px', marginBottom: '8px' } },
-      `Blank fields inherit: ${base.from === 'server' ? 'llama-server/GGUF' : 'GGUF'} defaults → ${r.preset ? `${r.preset.name} preset (${thinkingEffective(r.thinking) === false ? 'non-thinking' : 'thinking'}) → ` : ''}model defaults → prompt → this chat.`),
+      `Blank fields inherit: ${base.from === 'server' ? 'llama-server/GGUF' : 'GGUF'} defaults → ${r.preset ? `${r.preset.name} preset${mode} → ` : ''}model defaults → prompt → this chat.`),
     samplerEditor(c.sampler || {}, below, (next) => updateChat({ sampler: next }, { rerender: ['panel'] })),
     h('div', { class: 'btn-row' },
       nChat && activeModel() ? h('button', { class: 'btn sm', title: 'Merge this chat\'s overrides into the model defaults and clear them here', onclick: promoteToModel }, 'Save as model defaults') : null,
@@ -310,7 +312,7 @@ function modelTab() {
       (S.presets || []).map((p) => h('option', { value: p.id, selected: prof.preset === p.id }, p.name))),
     preset ? h('div', { class: 'help muted', style: { fontSize: '11.5px', marginTop: '6px' } }, preset.note, ' ',
       h('a', { href: preset.source, target: '_blank', rel: 'noopener' }, 'Source')) : null,
-    preset && JSON.stringify(preset.think) !== JSON.stringify(preset.noThink) ? h('div', { class: 'note' }, `Currently using the ${pOn ? 'thinking' : 'non-thinking'} values — it switches automatically with the thinking toggle.`) : null));
+    switchesWithThinking(preset) ? h('div', { class: 'note' }, `Currently using the ${pOn ? 'thinking' : 'non-thinking'} values — it switches automatically with the thinking toggle.`) : null));
   out.push(h('div', { class: 'sec' },
     h('div', { class: 'sec-title' }, 'Default samplers'),
     h('div', { class: 'help muted', style: { fontSize: '11.5px', marginBottom: '8px' } },
