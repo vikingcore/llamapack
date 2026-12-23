@@ -25,7 +25,7 @@ export const manifest = [
     room.js settings.js stream.js tool-output.js tools.js tts.js tts_worker.py`),
   ...files('test/', `
     diagnostics.test.js generation.test.js md.test.js model-choice.test.js presets.test.js privacy.test.js
-    projectors.test.js release.test.js roleplay.test.js stream.test.js tools.test.js`),
+    projectors.test.js release.test.js roleplay.test.js stream.test.js thinking.test.js tools.test.js`),
   ...files('public/vendor/highlight/', 'LICENSE highlight.min.js'),
   ...files('public/vendor/katex/', 'LICENSE katex.min.css katex.min.js'),
   ...files('public/vendor/katex/fonts/KaTeX_', `

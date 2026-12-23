@@ -149,7 +149,7 @@ export async function load(modelPath, { manual = true } = {}) {
     const p = await (await fetch(`${baseUrl()}/props`)).json();
     const dgs = p.default_generation_settings || {};
     const caps = p.chat_template_caps || {};
-    const thinking = await probeThinking(caps);
+    const thinking = await probeThinking(caps, p.chat_template);
     if (token !== loadToken || child !== proc) return getState();
     const readyMs = Date.now() - state.startedAt;
     remember(modelPath, { loadMs: readyMs, thinking });
@@ -198,7 +198,7 @@ function remember(modelPath, info) {
 // the template accepts (Qwen3.8 raises on anything but low/medium/xhigh) and
 // which one is its default.
 const EFFORT_CANDIDATES = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-async function probeThinking(caps) {
+export async function probeThinking(caps, template = '') {
   const messages = [{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }];
   const render = async (extra) => {
     try {
@@ -215,15 +215,22 @@ async function probeThinking(caps) {
     efforts: [], effortDefault: null,
     preserve: !!caps.supports_preserve_reasoning,
   };
-  if (caps.supports_reasoning_effort && on != null) {
+  // Original Muse Glimmer interpolates reasoning_strength verbatim, even
+  // for untrained values. Probe just its four levels using the native key.
+  const strength = /\breasoning_strength\b/.test(template) && !/\breasoning_effort\b/.test(template);
+  if ((strength || caps.supports_reasoning_effort || /\breasoning_effort\b/.test(template)) && on != null) {
     const seen = new Map();
-    for (const lvl of EFFORT_CANDIDATES) {
-      const r = await render({ chat_template_kwargs: { enable_thinking: true }, reasoning_effort: lvl });
+    for (const lvl of strength ? ['low', 'medium', 'high', 'xhigh'] : EFFORT_CANDIDATES) {
+      const r = await render(strength
+        ? { chat_template_kwargs: { reasoning_strength: lvl } }
+        : { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: lvl });
       if (r != null) seen.set(lvl, r);
     }
     if (new Set(seen.values()).size > 1) {
       out.efforts = [...seen.keys()];
       out.effortDefault = [...seen.entries()].find(([, r]) => r === on)?.[0] || null;
+      if (strength) out.strength = true;
+      if (!out.toggle) out.defaultOn = true;
     }
   }
   return out;

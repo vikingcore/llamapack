@@ -147,10 +147,33 @@ export function activePreset(prof = S.profile, match = S.presetMatch) {
 // Is thinking going to be on for the next request?
 export function thinkingEffective(t = resolve().thinking) {
   const p = probe();
-  if (p && !p.toggle) return p.defaultOn; // no template switch: on/off can't change anything
+  if (p && !p.toggle) return !!p.efforts?.length || p.defaultOn; // older probes reported always-on templates as off
   if (t.mode === 'on') return true;
   if (t.mode === 'off') return false;
   return p ? p.defaultOn : null;
+}
+
+// Cycle the effective setting (including inherited choices), but write only
+// chat overrides. A specific effort must also enable a default-off template.
+export function thinkingCycle(p, resolved, chatThinking) {
+  const toggle = !p || p.toggle;
+  const efforts = ['low', 'medium', 'high', 'xhigh'].filter(level => p?.efforts?.includes(level));
+  if (!toggle && !efforts.length) return null;
+  const choices = toggle ? ['on', 'off', 'auto'] : ['auto'];
+  choices.push(...efforts);
+  const mode = toggle ? resolved.mode : 'auto';
+  const current = mode !== 'off' && p?.efforts?.includes(resolved.effort) ? resolved.effort : mode;
+  const next = choices[(choices.indexOf(current) + 1) % choices.length];
+  const thinking = { ...chatThinking };
+  if (efforts.includes(next)) {
+    thinking.mode = toggle ? 'on' : 'auto';
+    thinking.effort = next;
+  } else {
+    thinking.mode = next;
+    // Explicit Auto masks any effort inherited from a prompt or model.
+    if (p?.efforts?.length) thinking.effort = 'auto';
+  }
+  return { choices, current, thinking };
 }
 
 // ---------- chats ----------

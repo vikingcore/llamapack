@@ -102,7 +102,10 @@ sessions retain their existing regeneration behavior.
 
 ## Thinking
 
-Controls: **Auto / On / Off**, **reasoning effort**, **thinking budget** (tokens) and **keep thinking in history**.
+Click **Think** next to the attachment button in a chat to cycle through **On → Off → Auto → Low → Medium → High → Xhigh**.
+The button skips unsupported levels. Always-on models such as Muse Glimmer start at **Auto** and skip On and Off.
+**Auto** uses the loaded template's defaults, shown in parentheses when detected. Choosing a level turns thinking on.
+Use the Chat panel to pick a level directly, inherit a prompt or model setting, adjust the token budget or keep thinking in history.
 
 When a model loads, llamapack asks llama-server to render the model's chat template under each setting. This
 works for finetunes too. From that it knows:
@@ -114,7 +117,7 @@ works for finetunes too. From that it knows:
 Mapping to llama-server:
 
 - On/Off → `chat_template_kwargs.enable_thinking`
-- Effort → `reasoning_effort`
+- Effort → `reasoning_effort` or `chat_template_kwargs.reasoning_strength` for original Muse Glimmer
 - Budget → `thinking_budget_tokens`
 - Keep → `chat_template_kwargs.preserve_reasoning`
 

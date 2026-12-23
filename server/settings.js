@@ -147,7 +147,7 @@ export function resolveChat(chat, modelPath, probe = null) {
   return { system, baseSystem, sampler, source, layers, thinking, thinkingLayers: tLayers, prompt, preset: preset?.id || null };
 }
 
-// Thinking settings: { mode: auto|on|off, effort: <template level>, budget: tokens, keep: on|off }
+// Thinking settings: { mode: auto|on|off, effort: auto|<template level>, budget: tokens, keep: on|off }
 // Missing / empty keys inherit from the layer below.
 export const THINKING_KEYS = ['mode', 'effort', 'budget', 'keep'];
 export function cleanThinking(t) {

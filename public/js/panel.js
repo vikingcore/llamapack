@@ -83,11 +83,14 @@ export function thinkingEditor(t, below, onChange, { inheritLabel = 'Inherit', p
 
   const effs = p?.efforts || [];
   if (effs.length || cur.effort) {
-    const belowEff = below.effort || p?.effortDefault || 'template default';
+    const belowEff = below.effort && below.effort !== 'auto' ? below.effort : p?.effortDefault || 'template default';
+    const levels = new Set(effs);
+    if (cur.effort && cur.effort !== 'auto') levels.add(cur.effort);
     wrap.append(h('div', { class: 'field' }, h('div', { class: 'field-label' }, 'Reasoning effort'),
       h('select', { onchange: (e) => set('effort', e.target.value) },
         h('option', { value: '' }, `${inheritLabel} (${belowEff})`),
-        [...new Set([...effs, ...(cur.effort ? [cur.effort] : [])])].map((l) => h('option', { value: l, selected: cur.effort === l }, `${l}${l === p?.effortDefault ? ' (template default)' : ''}${effs.includes(l) ? '' : ' — not supported by loaded model'}`))),
+        h('option', { value: 'auto', selected: cur.effort === 'auto' }, `Auto (${p?.effortDefault || 'template default'})`),
+        [...levels].map((l) => h('option', { value: l, selected: cur.effort === l }, `${l}${l === p?.effortDefault ? ' (template default)' : ''}${effs.includes(l) ? '' : ' — not supported by loaded model'}`))),
       h('div', { class: 'help' }, `Levels this template accepts: ${effs.join(', ') || 'none'}.`)));
   }
   wrap.append(h('div', { class: 'field' }, h('div', { class: 'field-label' }, 'Thinking budget (tokens)'),

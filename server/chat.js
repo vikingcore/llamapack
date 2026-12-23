@@ -121,14 +121,17 @@ export function buildBody(chat, messages, modelPath, finishFromResults = false) 
 
 // Map thinking settings onto llama-server request fields (see llama.js probeThinking):
 //  - on/off → chat_template_kwargs.enable_thinking (works for Qwen3.x, Gemma 4 and finetunes)
-//  - effort → reasoning_effort, only if this template accepted that exact level
+//  - effort → reasoning_effort or the template's native reasoning_strength
 //  - budget → thinking_budget_tokens (sampler force-closes the thought block)
 //  - keep   → chat_template_kwargs.preserve_reasoning (Qwen: keep <think> in history)
 function applyThinking(body, t, probe) {
   const kw = {};
   if (t.mode === 'on' || t.mode === 'off') kw.enable_thinking = t.mode === 'on';
   const thinkingOn = t.mode !== 'off';
-  if (thinkingOn && t.effort && probe?.efforts?.includes(t.effort)) body.reasoning_effort = t.effort;
+  if (thinkingOn && probe?.efforts?.includes(t.effort)) {
+    if (probe.strength) kw.reasoning_strength = t.effort;
+    else body.reasoning_effort = t.effort;
+  }
   if (thinkingOn && t.budget !== undefined && +t.budget >= 0) body.thinking_budget_tokens = +t.budget;
   if ((t.keep === 'on' || t.keep === 'off') && probe?.preserve !== false) kw.preserve_reasoning = t.keep === 'on';
   if (Object.keys(kw).length) body.chat_template_kwargs = kw;

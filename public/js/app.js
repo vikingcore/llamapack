@@ -3,7 +3,7 @@ import { get, post, patch, del, stream, uploadImage } from './api.js';
 import { h, $, icon, spinner, genDot, fmtNum, fmtCtx, messageTime, relTime, modelLabel, toast, copyText, autosize } from './dom.js';
 import { fmtPct, LOAD_PHASES, statsLine, thinkEl, statusLine, fillBody, patchStreaming, refreshLiveIn, lightbox } from './parts.js';
 import {
-  S, R, render, renderAll, lsGet, lsSet, nextChatModel, characterChat, probe, resolve, thinkingEffective,
+  S, R, render, renderAll, lsGet, lsSet, nextChatModel, characterChat, probe, resolve, thinkingEffective, thinkingCycle,
   openChat, newChat, ensureChat, updateChat, flushChat, deleteChat, refreshChats, refreshPrompts, refreshAgents,
   loadProfile, schedulePrewarm, unloadModel, setServer, rememberForModel,
 } from './state.js';
@@ -538,10 +538,6 @@ $('#composer').addEventListener('mousedown', (e) => {
 });
 function chatComposer() {
   const el = $('#composer');
-  const r = S.chat ? resolve() : null;
-  const t = r?.thinking;
-  const eff = S.chat ? thinkingEffective(t) : null;
-  const p = probe();
   const ta = h('textarea', {
     rows: 1, placeholder: (characterChat() ? nextChatModel() : S.server.status === 'ready') ? 'Message…' : 'Message… (load a model to send)', value: draftText,
     oninput: (e) => { draftText = e.target.value; autosize(e.target); },
@@ -554,9 +550,6 @@ function chatComposer() {
     },
   });
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => { addImages([...e.target.files]); e.target.value = ''; } });
-  const canThinkToggle = !p || p.toggle;
-  const thinkLabel = t ? (t.mode === 'auto' ? `Think: auto${eff === true ? ' (on)' : eff === false ? ' (off)' : ''}` : `Think: ${t.mode}`) : 'Think';
-  const effLabel = t?.effort && p?.efforts?.includes(t.effort) && eff !== false ? ` · ${t.effort}` : '';
   const w = S.warm;
   const vision = S.server.status === 'ready' && S.server.props?.modalities?.vision;
   const box = h('div', { class: 'composer' },
@@ -566,15 +559,7 @@ function chatComposer() {
     h('div', { class: 'composer-bar' },
       h('button', { class: 'icon-btn', title: vision ? 'Attach image (or paste / drop)' : 'Attach image — the loaded model has no vision projector', onclick: () => file.click() }, icon('image', 17)),
       file,
-      canThinkToggle ? h('button', {
-        class: `think-chip ${eff ? 'on' : ''}`, title: 'Thinking for this chat: click to cycle auto → on → off. Effort and budget are in the side panel.',
-        onclick: () => {
-          if (!S.chat) return;
-          const cur = S.chat.thinking?.mode || 'inherit';
-          const next = { inherit: 'on', auto: 'on', on: 'off', off: 'inherit' }[cur];
-          updateChat({ thinking: { ...S.chat.thinking, mode: next === 'inherit' ? undefined : next } });
-        },
-      }, icon('brain', 14), thinkLabel + effLabel) : null,
+      thinkingChip(),
       toolsChip(),
       h('div', { class: 'warm', title: 'Prompt cache pre-warm: system prompt + history are processed before you hit send' },
         w?.state === 'running' ? [spinner(), 'warming cache…'] :
@@ -589,6 +574,31 @@ function chatComposer() {
   box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drag'); addImages([...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'))); });
   el.replaceChildren(box);
   autosize(ta);
+}
+
+function thinkingChip() {
+  if (!S.chat) return null;
+  const p = probe();
+  const t = resolve().thinking;
+  const cycle = thinkingCycle(p, t, S.chat.thinking);
+  if (!cycle) return null;
+  const { current, choices, thinking } = cycle;
+  const on = thinkingEffective(t);
+  const auto = !p ? '' : p.toggle && !p.defaultOn ? 'off' : p.effortDefault || (p.toggle ? 'on' : '');
+  const hint = auto ? ` (${auto})` : '';
+  return h('button', {
+    class: `think-chip thinking-cycle ${on ? 'on' : ''}`,
+    title: `Click to cycle thinking for this chat: ${choices.join(' → ')}${auto ? `\nAuto uses ${auto}.` : ''}`,
+    'aria-label': `Thinking: ${current}${current === 'auto' ? hint : ''}. Cycle thinking effort`,
+    onclick: (e) => {
+      const focused = document.activeElement === e.currentTarget;
+      updateChat({ thinking });
+      if (focused) $('#composer .thinking-cycle')?.focus({ preventScroll: true });
+    },
+  }, icon('brain', 14), h('span', { class: 'cycle-label' },
+    choices.map(choice => h('span', { class: choice === current ? 'selected' : '' },
+      'Think: ', choice, choice === 'auto' && hint && h('span', { class: 'auto-hint' }, hint))),
+    !choices.includes(current) && h('span', { class: 'selected' }, 'Think: ', current)));
 }
 
 // Tools on/off for this chat; shown once any tool is switched on in Settings.
