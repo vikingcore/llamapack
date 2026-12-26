@@ -42,16 +42,18 @@ For every request, blank fields inherit from the layer below:
 | llama-server / GGUF defaults | the model file (`general.sampling.*`) |
 | Recommended preset | Model tab → "Recommended preset" (Auto recognizes Qwen4, Muse Glimmer 1.5, Qwen3.8, Qwen3.6 and Gemma 4) |
 | Model defaults | Model tab: samplers, thinking, default system prompt, load settings |
-| Saved prompt | Prompts dialog, if "Override the model's sampler / thinking defaults" is ticked |
+| Active settings | Character chats and rooms inherit the selected model’s last regular chat settings |
+| Saved prompt | Prompts dialog, when prompt overrides are enabled |
+| Agent | Optional overrides in **Agents** or the room member editor |
 | This chat | Chat tab |
 
 - [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices) switches temperature, top-p and presence penalty with thinking. Thinking uses 1.0, 0.95 and 0. Non-thinking uses 0.7, 0.80 and 1.5. Both use top-k 20, min-p 0 and repeat penalty 1.
 - [Muse Glimmer 1.5](https://dev.meta.ai/docs/muse-glimmer/settings) always reasons. All effort levels use temperature 1.0, top-p 0.95 and top-k 64.
 - A plain prompt with no overrides uses the model defaults.
-- A character card with overrides uses its own values.
+- Character chats and rooms skip saved prompt and agent overrides by default.
 - Anything tweaked in a chat can be promoted with **Save as model defaults** or **Save to prompt**.
 - Each reply's footer shows the exact overrides that were sent (hover the model name).
-- Each model remembers the chat settings it last ran with (thinking, effort, samplers, Tools on/off). Picking
+- Each model remembers its last regular chat settings (thinking, effort, samplers, Tools on/off). Picking
   that model again applies them to the current chat, and new chats start with them. Automatic loading at startup is off by default.
   **Reset to defaults** clears them, so next time the model starts from its defaults/preset again.
 
@@ -60,8 +62,17 @@ For every request, blank fields inherit from the layer below:
 Regular chats can use **Chat → Character & scene** without changing how ordinary chat works.
 The section starts collapsed for plain chats. **Chat with a character** in the sidebar opens a
 chooser of character cards and saved agents; **Agents → Start chat** also starts a one-to-one chat.
-An agent supplies its name, avatar, voice, model, prompt, and sampler/thinking overrides. The chat
-keeps its own identity/settings copy; a selected saved prompt remains linked to the prompt library.
+New character chats use the model selected in the top bar, its context window, and the sampler and
+thinking settings you last used with it in a regular chat. The character supplies the identity, voice
+and system prompt. A saved prompt stays linked to the prompt library.
+
+- To use saved model, sampler and thinking overrides, turn on **Use saved character settings** under
+  **Character & scene**. Configure them in **Agents → Model & generation overrides** or in **Prompts**.
+- To pick a different model just for this conversation, leave that switch off and open **Model for this
+  chat**. Choose **Use loaded model** to follow the top bar again.
+- Changes in the chat’s sampler and thinking controls stay local to that conversation. **Reset to defaults**
+  clears those edits. Older chats keep their previous bindings and any copied settings. To switch one
+  over, turn off **Use saved character settings** and reset any chat overrides you no longer want.
 
 - **Character identity**: replies show the character's name and avatar. Performance details still
   identify the model that generated each reply. Use an image, an emoji, or initials.
@@ -195,8 +206,10 @@ Settings → Behavior. A columns button then appears next to New chat, and each 
 
 ## Rooms
 
-A room is a group chat of agents, each running its own model, prompt, samplers and thinking. You can be in
-the room or watch hidden. Start one with the people button next to New chat.
+Start a room with the people button next to New chat. Choose **Add agent or card** to invite a saved
+agent or character card. By default, everyone shares the model selected in the top bar, its context
+size, and your current sampler and thinking settings. Each turn uses the speaker’s prompt and their
+view of the conversation. You can join in or watch hidden.
 
 - **Agents**: each has a name, an avatar (an image, an emoji or initials on a colour), an optional model, a system
   prompt, an optional TTS voice, and optional sampler and thinking overrides. The system prompt can be:
@@ -207,12 +220,12 @@ the room or watch hidden. Start one with the people button next to New chat.
 
   Save agents in the **Agents** library (sidebar footer) to reuse them. A room keeps its own copy of each
   member’s identity, prompt and generation settings. **Update saved agent** copies those edits back.
-- **Model selection** works the same way in one-on-one chats and rooms. Select **No model** in the saved
-  agent’s or character card’s model picker to use the model you load from the top bar. To choose a different
-  model for one conversation, use **Model for this chat** under **Character & scene**, or **Model for this room**
-  in the individual room member’s editor. Choose **Use manually loaded model** to clear that override.
-  A model set on the saved agent takes precedence, followed by a model set on its character card.
-  Automatic switches between speakers preserve your manual selection.
+- For different models or generation settings, turn on **Room → Use per-agent settings**. Click a name
+  and expand **Model & generation overrides**. A saved agent’s model takes priority, followed by its
+  character card’s model, then the room member’s choice. Unassigned speakers follow the top bar.
+  Automatic switches preserve your top-bar selection. Each model uses its own context settings.
+  Older rooms keep per-agent settings enabled. Turn the switch off to share one setup without erasing
+  individual choices.
 - **Taking turns**: one model is in memory at a time. Each turn loads the speaker's model unless it's already
   loaded, so agents that share a model never reload. Each model loads with its own settings (context size etc.).
   - **Next**: one agent speaks once, chosen by the turn order.
@@ -238,7 +251,7 @@ the room or watch hidden. Start one with the people button next to New chat.
      and `{{room}}`; it can be turned off.
   2. its own prompt
   3. the **shared system prompt**, if on. It can instead replace every agent's own prompt.
-- **Thinking**: set per agent in its editor, or for every agent at once in the room panel (or with the
+- Set **Thinking** per speaker with per-agent settings enabled, or for everyone in the room panel (or with the
   composer's Think chip). Room-wide settings go on top of each agent's own. A reasoning effort a model's
   template doesn't accept is simply not sent to it.
 - **Tidy replies**: a reply stops when the model starts writing someone else's line (`\nName:`; can be turned

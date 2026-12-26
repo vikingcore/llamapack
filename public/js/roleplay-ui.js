@@ -1,7 +1,7 @@
 import { h, icon, toast } from './dom.js';
 import { get, post, del, uploadImage } from './api.js';
 import { S, R, updateChat } from './state.js';
-import { configuredModel, usesCharacterModel } from './model-choice.js';
+import { configuredModel, usesCharacterModel, usesSavedSettings } from './model-choice.js';
 import { avatar, modelField } from './agents.js';
 import { ROLEPLAY_INSTRUCTIONS, characterFor, openingsFor, promptText } from './roleplay.js';
 
@@ -44,14 +44,15 @@ export function characterEditor(prompt, changed) {
   const draw = () => {
     body.replaceChildren(...(c.enabled ? [
       identityEditor(c, update),
-      modelField({ label: 'Character model', library: true, value: c.model,
-        onPick: (model) => { c.model = model; update(); draw(); } }),
       field('Description', text(c.description, (v) => { c.description = v; update(); }, 'Who is this character?')),
       field('Personality', text(c.personality, (v) => { c.personality = v; update(); }, 'Traits, habits, motivations, and speaking style')),
       field('Starting scenario', text(c.scenario, (v) => { c.scenario = v; update(); })),
       field('Example dialogue', text(c.examples, (v) => { c.examples = v; update(); }, '{{char}}: …\n{{user}}: …', 5)),
       field('Additional character instructions', text(c.instructions, (v) => { c.instructions = v; update(); })),
       h('details', { class: 'sgroup' }, h('summary', null, 'Combined character prompt'), preview),
+      h('details', { class: 'sgroup', open: !!c.model }, h('summary', null, 'Model override (optional)'),
+        modelField({ label: 'Character model', library: true, value: c.model,
+          onPick: (model) => { c.model = model; update(); draw(); } })),
     ] : []));
   };
   draw();
@@ -74,6 +75,9 @@ export function roleplayPanel(chat, prompt) {
   const rp = chat.roleplay || {};
   const set = (patch, redraw = false) => updateChat({ roleplay: { ...S.chat.roleplay, ...patch } }, { rerender: redraw ? ['panel', 'thread', 'composer'] : ['thread'] });
   const character = characterFor(chat, prompt);
+  const agent = S.agents.find((a) => a.id === rp.agentId);
+  const useSaved = usesSavedSettings(chat);
+  const fixed = useSaved && configuredModel(agent, prompt);
   const charBody = h('div');
   if (character) {
     const edit = { ...character };
@@ -119,10 +123,15 @@ export function roleplayPanel(chat, prompt) {
   return h('details', { class: 'sec rp-panel', open: !!(character || rp.persona?.name || rp.persona?.description || rp.scene || rp.enabled) },
     h('summary', { class: 'sec-title' }, 'Character & scene'),
     h('div', { class: 'help' }, 'Optional settings for this chat. Scene notes also work as context for writing or other projects.'),
-    usesCharacterModel(chat, prompt) ? modelField({ label: 'Model for this chat', value: rp.chatModel,
-      fixed: configuredModel(S.agents.find((a) => a.id === rp.agentId), prompt),
-      onPick: (chatModel) => set({ chatModel }, true) }) : null,
     charBody,
+    usesCharacterModel(chat, prompt) ? [
+      agent || prompt ? check('Use saved character settings', useSaved, (useCharacterSettings) => set({ useCharacterSettings }, true)) : null,
+      h('div', { class: 'help' }, useSaved && (agent || prompt)
+        ? 'Use model, sampler and thinking overrides from the agent or card.'
+        : 'Use the current model settings. Chat edits stay in this conversation.'),
+      h('details', { class: 'sgroup', open: !!(fixed || rp.chatModel) }, h('summary', null, 'Model for this chat'),
+        modelField({ label: 'Model', value: rp.chatModel, fixed, onPick: (chatModel) => set({ chatModel }, true) })),
+    ] : null,
     field('Your name in this chat', input(persona.name, (v) => personaSet({ name: v }), S.settings.userName || 'User')),
     field('About you', text(persona.description, (v) => personaSet({ description: v }), 'Your role, background, and relationship to the character')),
     saved,

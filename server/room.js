@@ -1,7 +1,7 @@
-import { configuredModel } from '../public/js/model-choice.js';
+import { roomTurnModel } from '../public/js/model-choice.js';
 import { promptText } from '../public/js/roleplay.js';
-// Rooms: a group chat between agents (each with its own model, prompt,
-// samplers and thinking) and you, visible to them or not. Turns run one at a
+// Rooms share a model by default. Each speaker has a separate prompt and
+// view of the conversation. Turns run one at a
 // time on the server: pick who speaks, load their model if it isn't loaded,
 // build the conversation from their point of view, generate. Auto chat keeps
 // taking turns until it's stopped, whether or not a browser is watching.
@@ -50,6 +50,7 @@ export const PREAMBLE = 'You are {{char}}, in a group chat with {{others}}. Thei
 // stopOthers: stop a reply when the model starts writing someone else's line ("\nName:").
 export function normConfig(c = {}) {
   return {
+    useCharacterSettings: !!c.useCharacterSettings,
     members: (c.members || []).map(normMember),
     userVisible: c.userVisible !== false,
     order: ORDERS.includes(c.order) ? c.order : 'round',
@@ -66,19 +67,23 @@ const sharedText = (cfg) => (cfg.shared.mode === 'prompt' ? promptText(db.prompt
 
 // The chat settings one member generates with (see settings.js resolveChat).
 // The room's thinking overrides sit on top of the member's own.
-function memberChat(cfg, m) {
+function memberChat(cfg, m, activeSettings) {
   const sys = cfg.shared.use === 'replace' ? cfg.shared : m.system;
   return {
+    kind: 'room', activeSettings, useCharacterSettings: cfg.useCharacterSettings,
     modelPath: m.model, systemMode: sys.mode, promptId: sys.mode === 'prompt' ? sys.promptId : null, systemText: sys.text || '',
-    sampler: m.sampler, thinking: { ...m.thinking, ...cfg.thinking },
+    sampler: cfg.useCharacterSettings ? m.sampler : {}, thinking: { ...(cfg.useCharacterSettings && m.thinking), ...cfg.thinking },
   };
 }
+
+// Preserve per-agent bindings in rooms saved before the switch existed.
+const storedConfig = (id) => normConfig({ useCharacterSettings: true, ...db.roomGet(id) });
 
 // ---------- sessions ----------
 export function view(id) {
   const c = db.chatGet(id);
   if (c?.kind !== 'room') return null;
-  return { chat: c, config: normConfig(db.roomGet(id)), messages: db.messageList(id), runner: status(id), preamble: PREAMBLE };
+  return { chat: c, config: storedConfig(id), messages: db.messageList(id), runner: status(id), preamble: PREAMBLE };
 }
 
 export function create({ title, config } = {}) {
@@ -91,7 +96,7 @@ export function update(id, { title, config }) {
   if (!db.roomGet(id)) return null;
   if (title) db.chatUpdate(id, { title }, false);
   if (config) {
-    const prev = normConfig(db.roomGet(id)), next = normConfig(config);
+    const prev = storedConfig(id), next = normConfig(config);
     // Someone removed after they've spoken stays on as "left", so their messages keep a name.
     const spoke = new Set(db.messageList(id).map((m) => m.speaker).filter(Boolean));
     for (const m of prev.members) if (spoke.has(m.key) && !next.members.some((x) => x.key === m.key)) next.members.push({ ...m, left: true, muted: false });
@@ -214,9 +219,9 @@ async function countTokens(body) {
 // Build the request for `me`'s turn. A long-running room outgrows the context
 // window, so the oldest messages are left out until the prompt fits with room
 // to reply (max_tokens, or a quarter of the context when unlimited).
-async function buildTurn(id, cfg, me, msgs) {
-  const { body, resolved } = chat.buildBody(memberChat(cfg, me), [], me.model);
-  const system = systemFor(cfg, me, db.chatGet(id)?.title || '', resolved.system);
+async function buildTurn(id, cfg, me, msgs, activeSettings) {
+  const { body, resolved } = chat.buildBody(memberChat(cfg, me, activeSettings), [], me.model);
+  const system = systemFor(cfg, me, db.chatGet(id)?.title || '', resolved.baseSystem);
   const make = (from) => [...(system ? [{ role: 'system', content: system }] : []), ...transcript(cfg, me, msgs.slice(from))];
   if (cfg.stopOthers) {
     const names = [...otherNames(cfg, me), ...(cfg.userVisible ? [] : [NARRATOR])];
@@ -265,18 +270,18 @@ export function stop(id) { if (runner && (id == null || runner.id === id)) runne
  *   member: who speaks (else the room's order picks)
  *   regenerate: replace the last message, if an agent wrote it (by default with the same agent)
  */
-export function start(id, { auto = false, member = null, regenerate = false } = {}) {
+export function start(id, { auto = false, member = null, regenerate = false, activeSettings } = {}) {
   if (runner) throw new Error(runner.id === id ? 'This room is already running' : 'Another room is running. Stop it first.');
   if (chat.busy()) throw new Error('A chat is still generating. Stop it first.');
   const c = db.chatGet(id);
   if (c?.kind !== 'room') throw new Error('Room not found');
-  const cfg = normConfig(db.roomGet(id));
+  const cfg = storedConfig(id);
   if (member && !cfg.members.some((m) => m.key === member && !m.left)) throw new Error('That agent is not in this room');
   if (!member && !regenerate && !cfg.members.some(canSpeak)) throw new Error(cfg.members.some((m) => !m.left) ? 'Every agent is muted' : 'Add an agent first');
   if (c.title === 'New room' && cfg.members.length) emit(id, 'chat', db.chatUpdate(id, { title: listNames(cfg.members.filter((m) => !m.left).map((m) => m.name)).slice(0, 60) }));
   const r = runner = { id, ctrl: new AbortController(), auto: !!auto, turns: 0, startedAt: Date.now(), current: null };
   sendState(id);
-  loop(r, { member, regenerate }).then(() => null, (e) => e).then((err) => {
+  loop(r, { member, regenerate, activeSettings }).then(() => null, (e) => e).then((err) => {
     if (runner === r) runner = null;
     if (err) emit(id, 'error', { message: err.message });
     sendState(id, { ended: err ? 'error' : r.ctrl.signal.aborted ? 'stopped' : 'done', turns: r.turns });
@@ -292,11 +297,11 @@ export function setAuto(id, auto) {
   return status(id);
 }
 
-async function loop(r, { member, regenerate }) {
+async function loop(r, { member, regenerate, activeSettings }) {
   const { id, ctrl } = r;
   let forced = member;
   do {
-    const cfg = normConfig(db.roomGet(id)); // settings may change between turns
+    const cfg = storedConfig(id); // settings may change between turns
     const msgs = db.messageList(id);
     const previous = regenerate && msgs.at(-1)?.role === 'assistant' ? msgs.at(-1) : null;
     regenerate = false;
@@ -311,8 +316,8 @@ async function loop(r, { member, regenerate }) {
     const st = llama.getState();
     const agent = member.agentId ? db.agentGet(member.agentId) : null;
     const prompt = member.system.mode === 'prompt' ? db.promptGet(member.system.promptId) : null;
-    const me = { ...member, model: configuredModel(agent, prompt) || member.model || st.manualModel };
-    if (!me.model) throw new Error(`Load a model or choose one for ${me.name} in the room settings.`);
+    const me = { ...member, model: roomTurnModel(cfg, member, agent, prompt, st) };
+    if (!me.model) throw new Error('Load a model in the top bar or enable per-agent settings in the room.');
     if (!fs.existsSync(me.model)) throw new Error(`${me.name}'s model file is missing: ${me.model}`);
 
     if (!(st.status === 'ready' && st.modelPath === me.model)) {
@@ -328,7 +333,7 @@ async function loop(r, { member, regenerate }) {
     let failed = null;
     await chat.exclusive(id, ctrl.signal, async (signal) => {
       const history = db.messageList(id); // you may have posted while it loaded
-      const { body, dropped } = await buildTurn(id, cfg, me, previous?.speaker ? history.filter((m) => m.id !== previous.id) : history);
+      const { body, dropped } = await buildTurn(id, cfg, me, previous?.speaker ? history.filter((m) => m.id !== previous.id) : history, activeSettings);
       if (signal.aborted) return;
       if (previous?.speaker) {
         db.messageDelete(previous.id);

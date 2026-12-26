@@ -5,7 +5,7 @@ import { fmtPct, LOAD_PHASES, statsLine, thinkEl, statusLine, fillBody, patchStr
 import {
   S, R, render, renderAll, lsGet, lsSet, nextChatModel, characterChat, probe, resolve, thinkingEffective, thinkingCycle,
   openChat, newChat, ensureChat, updateChat, flushChat, deleteChat, refreshChats, refreshPrompts, refreshAgents,
-  loadProfile, schedulePrewarm, unloadModel, setServer, rememberForModel,
+  loadProfile, schedulePrewarm, unloadModel, setServer, rememberForModel, activeSettings,
 } from './state.js';
 import './panel.js';
 import { themePicker } from './themes.js';
@@ -26,9 +26,8 @@ function startCharacterPrompt(p) {
 R.startAgentChat = async (a) => {
   if (S.gen || S.h2hRun || S.roomRun) return toast('Stop the active generation before starting an agent chat');
   await flushChat();
-  const overrides = { sampler: structuredClone(a.sampler || {}), thinking: structuredClone(a.thinking || {}) };
   newChat({ title: a.name, systemMode: a.system?.mode || 'none', promptId: a.system?.promptId,
-    systemText: a.system?.text || '', ...overrides,
+    systemText: a.system?.text || '',
     roleplay: { agentId: a.id, character: { name: a.name, avatar: a.avatar, emoji: a.emoji, color: a.color, voice: a.voice } } });
   S.panelOpen = true; S.panelTab = 'chat'; R.panel(); closeMobileSidebar();
 };
@@ -63,7 +62,7 @@ R.sidebar = () => {
   el.replaceChildren(
     h('div', { class: 'side-head' },
       h('div', { class: 'brand' }, h('span', { class: 'logo' }, 'lp'), 'llamapack'),
-      h('button', { class: 'icon-btn', title: 'New room: agents with their own models and prompts chat with each other', onclick: () => { newRoom(); closeMobileSidebar(); } }, icon('users', 17)),
+      h('button', { class: 'icon-btn', title: 'New room: characters take turns on the loaded model', onclick: () => { newRoom(); closeMobileSidebar(); } }, icon('users', 17)),
       h2hOn ? h('button', { class: 'icon-btn', title: 'New head to head: one message, two models, side by side', onclick: () => { newH2H(); closeMobileSidebar(); } }, icon('columns', 17)) : null,
       h('button', { class: 'icon-btn', title: 'New chat (⌘⇧O)', onclick: () => { newChat(); closeMobileSidebar(); } }, icon('plus', 18))),
     h('button', { class: 'btn ghost character-start', onclick: openCharacterPicker }, icon('book', 14), 'Chat with a character'),
@@ -87,7 +86,7 @@ R.sidebar = () => {
       !list.length ? h('div', { class: 'muted', style: { padding: '14px 10px', fontSize: '12.5px' } }, q ? 'No matches' : 'No chats yet') : null),
     h('div', { class: 'side-foot' },
       h('button', { class: 'btn ghost sm', onclick: () => openPrompts(), title: 'System prompts & character cards' }, icon('book', 14), 'Prompts'),
-      h('button', { class: 'btn ghost sm', onclick: () => openAgents(S.room ? { onUse: (a) => R.roomAddAgent(a) } : {}), title: 'Agents: saved characters with an avatar, model and prompt, for chats and rooms' }, icon('users', 14), 'Agents'),
+      h('button', { class: 'btn ghost sm', onclick: () => openAgents(S.room ? { onUse: (a) => R.roomAddAgent(a) } : {}), title: 'Agents: saved characters for chats and rooms' }, icon('users', 14), 'Agents'),
       h('button', { class: 'icon-btn', onclick: openLog, title: 'llama-server log' }, icon('terminal', 15)),
       h('button', { class: 'icon-btn', onclick: openSettings, title: 'Settings' }, icon('gear', 15)),
       h('button', { class: 'icon-btn', title: 'Appearance', 'aria-label': 'Appearance', popovertarget: 'themes' }, icon('palette', 17))),
@@ -228,7 +227,7 @@ R.thread = () => {
   kids.push(h('div', { class: 'sys-chip', onclick: () => { S.panelOpen = true; S.panelTab = 'chat'; render('panel', 'topbar'); } },
     icon('book', 14), h('span', { class: 'lbl' }, `System · ${modeLabel}`),
     h('span', { class: 'txt' }, r.system.trim() ? r.system.slice(0, 200) : 'no system prompt'),
-    r.prompt?.overrides ? h('span', { class: 'chip accent' }, 'overrides') : null));
+    r.promptOverrides ? h('span', { class: 'chip accent' }, 'overrides') : null));
 
   if (!S.messages.length) kids.push(emptyState());
   // 'tool' messages (tool results) show inside their call's card, not on their own.
@@ -425,6 +424,7 @@ async function generate(body) {
   let userSaved = false;
   const ticker = setInterval(refreshLive, 250); // keeps elapsed time moving between tokens
   try {
+    if (characterChat()) body.activeSettings = activeSettings();
     await stream(`/api/chats/${chatId}/generate`, body, (ev) => {
       const d = ev.data;
       switch (ev.type) {

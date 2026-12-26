@@ -1,4 +1,4 @@
-import { usesCharacterModel, chatTurnModel } from './model-choice.js';
+import { usesCharacterModel, chatTurnModel, sharedModel, generationLayers } from './model-choice.js';
 import { promptText, chatSystem, openingFor } from './roleplay.js';
 // Shared app state + actions. Views register render functions in R.
 import { get, post, put, patch, del } from './api.js';
@@ -34,8 +34,8 @@ export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 export const render = (...names) => { for (const n of names) R[n]?.(); };
 export const renderAll = () => render('sidebar', 'topbar', 'thread', 'composer', 'panel');
 
-const selectedPrompt = () => S.chat?.systemMode === 'prompt' ? S.prompts.find((p) => p.id === S.chat.promptId) : null;
-export const characterChat = () => usesCharacterModel(S.chat, selectedPrompt());
+const selectedPrompt = (chat = S.chat) => chat?.systemMode === 'prompt' ? S.prompts.find((p) => p.id === chat.promptId) : null;
+export const characterChat = (chat = S.chat) => usesCharacterModel(chat, selectedPrompt(chat));
 export const nextChatModel = () => chatTurnModel(S.chat, S.agents.find((a) => a.id === S.chat?.roleplay?.agentId), selectedPrompt(), S.server);
 
 export const activeModel = () => characterChat() ? nextChatModel() : S.server.modelPath || S.chat?.modelPath || null;
@@ -64,9 +64,15 @@ export const draftChat = () => {
 const liveModel = () => (S.server.status === 'ready' || S.server.status === 'loading' ? S.server.modelPath : null);
 const lastAll = () => { try { return JSON.parse(lsGet('modelLast', '{}')) || {}; } catch { return {}; } };
 const modelLast = (path) => (path && lastAll()[path]) || null;
+export function activeSettings() {
+  const model = sharedModel(S.server);
+  if (!model) return;
+  const last = modelLast(model);
+  return { model, sampler: last?.sampler || {}, thinking: last?.thinking || { mode: lastThinkMode() } };
+}
 export function rememberForModel(chat = S.chat) {
   const path = liveModel();
-  if (!path || !chat || (characterChat() && path !== nextChatModel())) return;
+  if (!path || !chat || characterChat(chat)) return;
   const all = lastAll();
   all[path] = { thinking: chat.thinking || {}, sampler: chat.sampler || {}, tools: !!chat.tools };
   lsSet('modelLast', JSON.stringify(all));
@@ -124,17 +130,21 @@ export function resolve(chat = S.chat) {
   else if (chat?.systemMode === 'custom') system = chat.systemText || '';
   const baseSystem = system;
   system = chatSystem(system, chat, prompt, S.settings?.userName);
-  const tl = { model: cleanT(prof.thinking), prompt: prompt?.overrides ? cleanT(prompt.thinking) : {}, chat: cleanT(chat?.thinking) };
-  const thinking = { mode: 'auto', ...tl.model, ...tl.prompt, ...tl.chat };
+  const agent = S.agents.find((a) => a.id === chat?.roleplay?.agentId);
+  const active = characterChat(chat) ? activeSettings() : null;
+  const overrides = (field, filter) => generationLayers(chat, prompt, agent, active, path, field, filter);
+  const tl = { model: cleanT(prof.thinking), ...overrides('thinking', cleanT) };
+  const thinking = Object.assign({ mode: 'auto' }, ...Object.values(tl));
   const preset = activePreset(prof, path === S.profilePath ? S.presetMatch : info?.presetMatch || null);
   const on = thinkingEffective(thinking) !== false;
   const layers = {
     preset: preset ? cleanLayer(on ? preset.think : preset.noThink) : {},
-    model: cleanLayer(prof.sampler), prompt: prompt?.overrides ? cleanLayer(prompt.sampler) : {}, chat: cleanLayer(chat?.sampler),
+    model: cleanLayer(prof.sampler), ...overrides('sampler', cleanLayer),
   };
   return {
     system, baseSystem, prompt, layers, tl, thinking, preset,
-    sampler: { ...layers.preset, ...layers.model, ...layers.prompt, ...layers.chat },
+    promptOverrides: !!(Object.keys(layers.prompt).length || Object.keys(tl.prompt).length),
+    sampler: Object.assign({}, ...Object.values(layers)),
   };
 }
 // Recommended preset for the profiled model (profile.preset: auto | none | id).
@@ -201,7 +211,13 @@ export async function openChat(id) {
 
 export function newChat(opts = {}) {
   flushChat();
-  S.chat = { ...draftChat(), ...opts };
+  S.chat = { ...draftChat(), ...opts, roleplay: { useCharacterSettings: false, ...opts.roleplay } };
+  // Keep inherited values out of the chat, so a later model switch or a
+  // different top-bar setup also works when returning to this character.
+  if (characterChat()) {
+    S.chat.sampler = opts.sampler || {};
+    S.chat.thinking = opts.thinking || {};
+  }
   S.messages = greetingFor(S.chat);
   S.warm = null; S.h2h = null; S.room = null;
   renderAll();
@@ -232,8 +248,14 @@ let saveTimer = null, chatWrite = Promise.resolve(true);
 const pendingPatches = new Map();
 export function updateChat(p, { rerender = ['panel', 'thread', 'composer'] } = {}) {
   const wasDraftGreeting = S.chat.id == null && ('systemMode' in p || 'promptId' in p || 'roleplay' in p);
+  if (!characterChat() && characterChat({ ...S.chat, ...p })) {
+    // A draft's last-used values become inherited. Never discard existing
+    // conversation edits when someone selects a card or adds an identity.
+    const draft = S.chat.id == null ? { sampler: {}, thinking: {} } : {};
+    p = { ...draft, ...p, roleplay: { useCharacterSettings: false, ...(p.roleplay || S.chat.roleplay) } };
+  }
   Object.assign(S.chat, p);
-  if ('thinking' in p) lsSet('thinkMode', p.thinking?.mode || '');
+  if ('thinking' in p && !characterChat()) lsSet('thinkMode', p.thinking?.mode || '');
   if ('tools' in p) lsSet('toolsOn', p.tools ? '1' : '0');
   if ('thinking' in p || 'sampler' in p || 'tools' in p) rememberForModel();
   if (wasDraftGreeting) S.messages = greetingFor(S.chat);
@@ -291,7 +313,8 @@ async function doPrewarm() {
   await flushChat(chat.id);
   S.warm = { state: 'running' }; render('composer');
   try {
-    const info = chat.id ? await post(`/api/chats/${chat.id}/prewarm`) : await post('/api/prewarm', { chat, messages: S.messages });
+    const options = { activeSettings: characterChat() ? activeSettings() : undefined };
+    const info = chat.id ? await post(`/api/chats/${chat.id}/prewarm`, options) : await post('/api/prewarm', { ...options, chat, messages: S.messages });
     if (seq !== warmSeq || S.chat !== chat) return;
     S.warm = info.skipped ? null : info.aborted ? null : info.error ? { state: 'error', info } : { state: 'done', info };
   } catch (e) {

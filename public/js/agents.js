@@ -1,3 +1,4 @@
+import { sharedModel } from './model-choice.js';
 import { promptText } from './roleplay.js';
 // Agents: a name, an avatar and how the agent runs (model, system prompt,
 // samplers, thinking). The Agents dialog keeps a library of them for reuse;
@@ -25,7 +26,7 @@ export function avatar(a, size = 32) {
   return h('span', { class: 'av', style, 'aria-hidden': 'true' }, a.avatar ? h('img', { src: `/images/${a.avatar}`, alt: '' }) : a.emoji || initials(a.name || '?'));
 }
 
-export const blankAgent = (name = 'Agent') => ({ name, avatar: '', emoji: '', color: '', voice: '', model: null, system: { mode: 'none', promptId: null, text: '' }, sampler: {}, thinking: {} });
+export const blankAgent = (name = 'Agent') => ({ name, avatar: '', emoji: '', color: '', voice: '', model: null, system: { mode: 'custom', promptId: null, text: '' }, sampler: {}, thinking: {} });
 // The parts of an agent that describe it (not its library id or a room's member fields).
 export const agentFields = ({ name, avatar, emoji, color, voice = '', model, system, sampler, thinking }) => structuredClone({ name, avatar, emoji, color, voice, model, system, sampler, thinking });
 
@@ -55,9 +56,10 @@ function openModelTab(path) {
 // manual model, even after another speaker temporarily loads a different one.
 export function modelField({ label = 'Model', value, fixed, onPick, library = false }) {
   const path = fixed || value;
-  const empty = library ? 'No model' : 'Use manually loaded model';
+  const empty = library ? 'No model override' : 'Use loaded model';
   const help = fixed ? 'Set in the character or agent configuration.'
-    : library ? 'Choose No model to let each chat select its own.' : 'Applies only to this chat.';
+    : library ? 'Only used when character settings are enabled in a chat or room.'
+    : value ? 'Applies only here. Choose “Use loaded model” to clear.' : 'Follows the model selected in the top bar.';
   return h('div', { class: 'field' }, h('div', { class: 'field-label' }, label),
     h('div', { class: 'row' },
       h('button', { class: 'btn grow model-pick', disabled: !!fixed, title: path || empty,
@@ -73,7 +75,7 @@ const SYS_LABELS = { none: 'None: the raw model, no system prompt', default: 'Mo
 /**
  * Form for agent `a`, which it edits in place. `onChange()` runs after every edit.
  */
-export function agentEditor(a, onChange, { room = false, fixedModel = () => null } = {}) {
+export function agentEditor(a, onChange, { room = false, showOverrides = true, fixedModel = () => null } = {}) {
   const wrap = h('div', { class: 'agent-edit' });
   const draw = () => {
     if (!wrap.isConnected && wrap.childNodes.length) return;
@@ -98,7 +100,8 @@ export function agentEditor(a, onChange, { room = false, fixedModel = () => null
     const sysVal = a.system.mode === 'prompt' ? `p:${a.system.promptId}` : a.system.mode;
     const prompt = a.system.mode === 'prompt' ? S.prompts.find((p) => p.id === a.system.promptId) : null;
     const fixed = fixedModel();
-    const probe = probeFor(fixed || a.model || (room && S.server.manualModel), draw);
+    const probe = showOverrides ? probeFor(fixed || a.model || sharedModel(S.server), draw) : null;
+    const hasOverrides = !!(fixed || a.model || Object.keys(a.sampler || {}).length || Object.keys(a.thinking || {}).length);
     return [
       h('div', { class: 'agent-id' },
         preview,
@@ -114,9 +117,6 @@ export function agentEditor(a, onChange, { room = false, fixedModel = () => null
               class: `sw ${agentColor(a) === c ? 'on' : ''}`, style: { background: c }, title: 'Colour',
               onclick: () => { a.color = c; changed(true); },
             })))))),
-
-      modelField({ label: room ? 'Model for this room' : 'Agent model', library: !room, value: a.model, fixed,
-        onPick: (path) => { a.model = path; changed(true); } }),
 
       h('div', { class: 'field' }, h('div', { class: 'field-label' }, 'System prompt', h('span', { class: 'grow' }),
         h('span', { class: 'muted', style: { fontSize: '11px' } }, '{{char}} = this agent\'s name, {{user}} = yours')),
@@ -134,7 +134,7 @@ export function agentEditor(a, onChange, { room = false, fixedModel = () => null
         h('div', { class: 'help' }, {
           none: 'Nothing but the conversation (and the room\'s own context, if it adds one).',
           default: 'The default system prompt from this model\'s Model tab.',
-          custom: '', prompt: prompt?.overrides ? `“${prompt.name}” has its own sampler/thinking overrides; they apply under this agent's.` : '',
+          custom: '', prompt: prompt?.overrides ? 'This prompt includes optional sampler and thinking overrides.' : '',
         }[a.system.mode] || '')),
 
       S.settings.tts?.enabled ? h('div', { class: 'field' }, h('div', { class: 'field-label' }, 'Voice'),
@@ -144,13 +144,19 @@ export function agentEditor(a, onChange, { room = false, fixedModel = () => null
           voiceList(draw).map((v) => h('option', { value: v.name, selected: a.voice === v.name }, v.name)),
           a.voice && a.voice !== '-' && !voiceList().some((v) => v.name === a.voice) ? h('option', { value: a.voice, selected: true }, `${a.voice} (not in the voice folder)`) : null),
         h('div', { class: 'help' }, 'Used when you press Speak on this agent\'s messages. Clips come from the voice folder in Settings → Text to speech.')) : null,
-      h('details', { class: 'sgroup', open: Object.keys(a.thinking || {}).length > 0 },
-        h('summary', null, 'Thinking', Object.keys(a.thinking || {}).length ? h('span', { class: 'n' }, `· ${Object.keys(a.thinking).length} set`) : null, icon('chevron', 12)),
-        thinkingEditor(a.thinking || {}, { mode: 'auto' }, (t) => { a.thinking = t; changed(true); }, { inheritLabel: 'Model', probe })),
-      h('details', { class: 'sgroup', open: Object.keys(a.sampler || {}).length > 0 },
-        h('summary', null, 'Samplers', Object.keys(a.sampler || {}).length ? h('span', { class: 'n' }, `· ${Object.keys(a.sampler).length} set`) : null, icon('chevron', 12)),
-        h('div', { class: 'help muted', style: { fontSize: '11.5px', marginBottom: '6px' } }, 'Blank fields use the model\'s own defaults (its preset and Model tab).'),
-        samplerEditor(a.sampler || {}, {}, (s) => { a.sampler = s; changed(true); })),
+      showOverrides ? h('details', { class: 'sgroup', open: hasOverrides },
+        h('summary', null, 'Model & generation overrides', hasOverrides ? h('span', { class: 'n' }, '· set') : null, icon('chevron', 12)),
+        modelField({ label: room ? 'Model for this room' : 'Agent model', library: !room, value: a.model, fixed,
+          onPick: (path) => { a.model = path; changed(true); } }),
+
+        h('details', { class: 'sgroup', open: Object.keys(a.thinking || {}).length > 0 },
+          h('summary', null, 'Thinking', Object.keys(a.thinking || {}).length ? h('span', { class: 'n' }, `· ${Object.keys(a.thinking).length} set`) : null, icon('chevron', 12)),
+          thinkingEditor(a.thinking || {}, { mode: 'auto' }, (t) => { a.thinking = t; changed(true); }, { inheritLabel: 'Model', probe })),
+        h('details', { class: 'sgroup', open: Object.keys(a.sampler || {}).length > 0 },
+          h('summary', null, 'Samplers', Object.keys(a.sampler || {}).length ? h('span', { class: 'n' }, `· ${Object.keys(a.sampler).length} set`) : null, icon('chevron', 12)),
+          h('div', { class: 'help muted', style: { fontSize: '11.5px', marginBottom: '6px' } }, 'Blank fields inherit the current settings.'),
+          samplerEditor(a.sampler || {}, {}, (s) => { a.sampler = s; changed(true); })))
+        : h('div', { class: 'help' }, 'This room shares the loaded model and settings. Enable per-agent settings in the Room panel to customize them.'),
     ];
   }
   draw();
@@ -178,7 +184,7 @@ export async function openAgents({ selectId = null, onUse = null, useLabel = onU
     status.classList.toggle('err', !!failed && !saving);
   };
   const item = (a, on, onclick) => h('div', { class: `pitem agent-item ${on ? 'on' : ''}`, onclick },
-    avatar(a, 26), h('div', { class: 'grow' }, h('div', { class: 'nm' }, a.name || 'Agent'), h('div', { class: 'sub' }, a.model ? modelLabel(a.model) : 'no model')));
+    avatar(a, 26), h('div', { class: 'grow' }, h('div', { class: 'nm' }, a.name || 'Agent'), h('div', { class: 'sub' }, a.system?.mode === 'prompt' ? S.prompts.find((p) => p.id === a.system.promptId)?.name || 'Saved prompt' : a.system?.text?.trim() || 'Agent')));
   const drawList = () => listEl.replaceChildren(
     h('div', { class: 'row', style: { marginBottom: '6px' } },
       h('button', { class: 'btn sm grow', onclick: async () => { if (await leave()) select(blankAgent('New agent')); } }, icon('plus', 13), 'New agent')),

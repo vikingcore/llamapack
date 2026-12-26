@@ -197,7 +197,7 @@ export function turnModel(chat, state) {
  * mode: 'send' (optionally with a new user message), 'regenerate', 'continue'.
  * emit(event, data) streams progress to the HTTP client.
  */
-export async function generate(chatId, { mode = 'send', user = null }, emit, clientSignal) {
+export async function generate(chatId, { mode = 'send', user = null, activeSettings }, emit, clientSignal) {
   let chat = db.chatGet(chatId);
   if (!chat) throw new Error('Chat not found');
   await exclusive(chatId, clientSignal, async (signal) => {
@@ -236,6 +236,8 @@ export async function generate(chatId, { mode = 'send', user = null }, emit, cli
       throw new Error('Nothing to respond to');
     }
     if (chat.modelPath !== st.modelPath) chat = db.chatUpdate(chatId, { modelPath: st.modelPath }, false);
+
+    chat.activeSettings = activeSettings;
 
     // Each round: the model replies; if it called tools, run them and let it
     // carry on from their results in a new message.
@@ -454,11 +456,12 @@ export async function complete(chatId, target, body, { mode = 'send', emit, sign
 // Process system prompt + history ahead of time so the next send only
 // evaluates the new user turn. An empty trailing user message renders the
 // exact prefix the real request will share.
-export async function prewarm(chatId, draft = null) {
+export async function prewarm(chatId, draft = null, activeSettings = draft?.activeSettings) {
   const st = getState();
   if (st.status !== 'ready' || current) return { skipped: true };
   const chat = draft ? { ...draft.chat } : db.chatGet(chatId);
   if (!chat || turnModel(chat, st) !== st.modelPath) return { skipped: true };
+  chat.activeSettings = activeSettings;
   const history = draft ? (draft.messages || []).map((m) => ({ role: m.role, content: m.content || '', reasoning: m.reasoning || '', images: m.images || [] })) : db.messageList(chatId);
   if (history.at(-1)?.role === 'user') return { skipped: true };
   const { body } = buildBody(chat, [...history, { role: 'user', content: '' }], st.modelPath);

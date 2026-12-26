@@ -172,7 +172,7 @@ route('POST', '/api/chats/:id/alternative', async (req, res, p) => {
   return chatView(id);
 });
 const prewarmOk = () => getSettings().prewarmOnOpen && !h2h.busy() && !room.busy();
-route('POST', '/api/chats/:id/prewarm', async (req, res, p) => (prewarmOk() ? chat.prewarm(+p.id) : { skipped: true }));
+route('POST', '/api/chats/:id/prewarm', async (req, res, p) => (prewarmOk() ? chat.prewarm(+p.id, null, (await readBody(req)).activeSettings) : { skipped: true }));
 route('POST', '/api/prewarm', async (req) => (prewarmOk() ? chat.prewarm(null, await readBody(req)) : { skipped: true }));
 route('POST', '/api/chats/:id/stop', (req, res, p) => { chat.stop(+p.id); return { ok: true }; });
 route('POST', '/api/chats/:id/generate', async (req, res, p) => {

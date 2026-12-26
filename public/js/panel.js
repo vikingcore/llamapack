@@ -6,7 +6,7 @@ import { h, $, icon, fmtCtx, fmtBytes, modelLabel, toast } from './dom.js';
 import { post, put } from './api.js';
 import { GROUPS, KEYS } from './samplers.js';
 import {
-  S, R, render, lsSet, resolve, probe, baseDefaults, activePreset, thinkingEffective, updateChat, saveProfile, loadProfile,
+  S, R, render, lsSet, resolve, characterChat, probe, baseDefaults, activePreset, thinkingEffective, updateChat, saveProfile, loadProfile,
   loadModel, isLoaded, activeModel, refreshPrompts, schedulePrewarm,
 } from './state.js';
 
@@ -160,10 +160,10 @@ function chatTab() {
       c.systemMode === 'default' ? h('button', { class: 'btn sm', onclick: () => { S.panelModel = activeModel(); S.panelTab = 'model'; R.panel(); } }, 'Edit model default') : null,
       c.systemMode === 'prompt' ? h('button', { class: 'btn sm', onclick: () => import('./modals.js').then((m) => m.openPrompts(c.promptId)) }, 'Edit prompt') : null,
       c.systemMode !== 'custom' ? h('button', { class: 'btn sm ghost', onclick: () => updateChat(customPrompt()) }, 'Customize') : null),
-    r.prompt?.overrides ? h('div', { class: 'note' }, `“${r.prompt.name}” overrides sampler/thinking settings (marked PROMPT below).`) : null));
+    r.promptOverrides ? h('div', { class: 'note' }, `“${r.prompt.name}” overrides sampler/thinking settings (marked PROMPT below).`) : null));
 
   // --- thinking ---
-  const belowT = { mode: 'auto', ...r.tl.model, ...r.tl.prompt };
+  const belowT = { mode: 'auto', ...r.tl.model, ...r.tl.active, ...r.tl.prompt, ...r.tl.agent };
   out.push(h('div', { class: 'sec' },
     h('div', { class: 'sec-title' }, 'Thinking', h('span', { class: 'grow' })),
     thinkingEditor(c.thinking || {}, belowT, (t) => updateChat({ thinking: t }))));
@@ -172,20 +172,21 @@ function chatTab() {
   const base = baseDefaults(activeModel());
   const below = {};
   for (const [k, v] of Object.entries(base.vals)) below[k] = { v, src: base.from };
-  for (const [k, v] of Object.entries(r.layers.preset)) below[k] = { v, src: 'preset' };
-  for (const [k, v] of Object.entries(r.layers.model)) below[k] = { v, src: 'model' };
-  for (const [k, v] of Object.entries(r.layers.prompt)) below[k] = { v, src: 'prompt' };
+  for (const [src, layer] of Object.entries(r.layers)) {
+    if (src === 'chat') continue;
+    for (const [k, v] of Object.entries(layer)) below[k] = { v, src };
+  }
   const nChat = Object.keys(r.layers.chat).length + Object.keys(r.tl.chat).length;
   const mode = switchesWithThinking(r.preset) ? (thinkingEffective(r.thinking) === false ? ' (non-thinking)' : ' (thinking)') : '';
   out.push(h('div', { class: 'sec' },
     h('div', { class: 'sec-title' }, 'Samplers', h('span', { class: 'grow' }), nChat ? h('span', { class: 'chip accent' }, `${nChat} chat override${nChat > 1 ? 's' : ''}`) : null),
     h('div', { class: 'help muted', style: { fontSize: '11.5px', marginBottom: '8px' } },
-      `Blank fields inherit: ${base.from === 'server' ? 'llama-server/GGUF' : 'GGUF'} defaults → ${r.preset ? `${r.preset.name} preset${mode} → ` : ''}model defaults → prompt → this chat.`),
+      `Blank fields inherit: ${base.from === 'server' ? 'llama-server/GGUF' : 'GGUF'} defaults → ${r.preset ? `${r.preset.name} preset${mode} → ` : ''}model defaults → active settings → prompt / agent overrides → this chat.`),
     samplerEditor(c.sampler || {}, below, (next) => updateChat({ sampler: next }, { rerender: ['panel'] })),
     h('div', { class: 'btn-row' },
-      nChat && activeModel() ? h('button', { class: 'btn sm', title: 'Merge this chat\'s overrides into the model defaults and clear them here', onclick: promoteToModel }, 'Save as model defaults') : null,
+      nChat && activeModel() ? h('button', { class: 'btn sm', title: 'Merge these overrides into the model defaults', onclick: promoteToModel }, 'Save as model defaults') : null,
       nChat && r.prompt ? h('button', { class: 'btn sm', title: 'Store these overrides in the saved prompt', onclick: () => promoteToPrompt(r.prompt) }, 'Save to prompt') : null,
-      nChat ? h('button', { class: 'btn sm ghost', title: 'Clear this chat\'s thinking and sampler overrides, back to the model defaults / preset. The model remembers this for next time too.', onclick: () => updateChat({ sampler: {}, thinking: {} }) }, 'Reset to defaults') : null)));
+      nChat ? h('button', { class: 'btn sm ghost', title: 'Clear this chat\'s thinking and sampler overrides.', onclick: () => updateChat({ sampler: {}, thinking: {} }) }, 'Reset to defaults') : null)));
   return out;
 }
 
@@ -201,13 +202,15 @@ async function promoteToModel() {
   const path = activeModel();
   const prof = S.profilePath === path ? S.profile : (await loadProfile(path), S.profile);
   await saveProfile(path, { sampler: { ...prof.sampler, ...S.chat.sampler }, thinking: { ...prof.thinking, ...S.chat.thinking } });
-  updateChat({ sampler: {}, thinking: {} });
+  if (characterChat()) render('panel', 'composer');
+  else updateChat({ sampler: {}, thinking: {} });
   toast(`Saved as defaults for ${modelLabel(path)}`);
 }
 async function promoteToPrompt(p) {
   await put(`/api/prompts/${p.id}`, { ...p, overrides: true, sampler: { ...p.sampler, ...S.chat.sampler }, thinking: { ...p.thinking, ...S.chat.thinking } });
   await refreshPrompts();
-  updateChat({ sampler: {}, thinking: {} });
+  if (characterChat()) render('panel', 'composer');
+  else updateChat({ sampler: {}, thinking: {} });
   toast(`Saved to “${p.name}”`);
 }
 

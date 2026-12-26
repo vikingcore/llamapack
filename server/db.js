@@ -95,8 +95,10 @@ const chatRow = (r) => r && ({ id: r.id, kind: r.kind, title: r.title, modelPath
 export const chatList = () => db.prepare("SELECT id,kind,title,model_path,updated,created FROM chats WHERE kind != 'side' ORDER BY updated DESC").all().map((r) => ({ id: r.id, kind: r.kind, title: r.title, modelPath: r.model_path, updated: r.updated, created: r.created }));
 export const chatGet = (id) => chatRow(db.prepare('SELECT * FROM chats WHERE id=?').get(id));
 export function chatCreate(c = {}) {
+  // A duplicate retains the source chat's settings, including legacy bindings.
+  const roleplay = c.id || (c.kind && c.kind !== 'chat') ? c.roleplay || {} : { useCharacterSettings: false, ...c.roleplay };
   const r = db.prepare('INSERT INTO chats(kind,title,model_path,system_mode,prompt_id,system_text,sampler,thinking,tools,roleplay,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(c.kind || 'chat', c.title || 'New chat', c.modelPath || null, c.systemMode || 'default', c.promptId ?? null, c.systemText || '', JSON.stringify(c.sampler || {}), JSON.stringify(c.thinking || {}), c.tools ? 1 : 0, JSON.stringify(c.roleplay || {}), now(), now());
+    .run(c.kind || 'chat', c.title || 'New chat', c.modelPath || null, c.systemMode || 'default', c.promptId ?? null, c.systemText || '', JSON.stringify(c.sampler || {}), JSON.stringify(c.thinking || {}), c.tools ? 1 : 0, JSON.stringify(roleplay), now(), now());
   return chatGet(r.lastInsertRowid);
 }
 const CHAT_COLS = { title: 'title', modelPath: 'model_path', systemMode: 'system_mode', promptId: 'prompt_id', systemText: 'system_text', sampler: 'sampler', thinking: 'thinking', tools: 'tools', roleplay: 'roleplay' };

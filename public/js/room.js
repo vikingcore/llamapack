@@ -2,10 +2,10 @@
 // server (server/room.js) runs the turns in the background and broadcasts
 // them to every open page; this module shows the room, streams the turn in
 // progress and edits the room's setup.
-import { configuredModel } from './model-choice.js';
+import { configuredModel, roomTurnModel, sharedModel } from './model-choice.js';
 import { get, post, put, patch, del } from './api.js';
 import { h, $, icon, spinner, fmtMs, modelLabel, toast, copyText, autosize } from './dom.js';
-import { S, R, render, renderAll, lsGet, lsSet, refreshChats, refreshAgents, flushChat } from './state.js';
+import { S, R, render, renderAll, lsGet, lsSet, refreshChats, refreshAgents, flushChat, activeSettings } from './state.js';
 import { statsLine, thinkEl, statusLine, fillBody, patchStreaming, refreshLiveIn, pbar, LOAD_PHASES } from './parts.js';
 import { thinkingEditor } from './panel.js';
 import { modal } from './modals.js';
@@ -25,6 +25,7 @@ export const setRoomDefaults = (st) => { PREAMBLE = st.roomPreamble || PREAMBLE;
 
 function normConfig(c = {}) {
   return {
+    useCharacterSettings: !!c.useCharacterSettings,
     members: c.members || [],
     userVisible: c.userVisible !== false,
     order: ORDERS.some(([k]) => k === c.order) ? c.order : 'round',
@@ -39,13 +40,13 @@ const userName = () => S.settings.userName || 'User';
 const cfg = () => S.room.config;
 const memberOf = (m) => cfg().members.find((x) => x.key === m.speaker);
 const findMember = (c, key) => c.members.find((m) => m.key === key);
-function fixedMemberModel(m) {
+function memberModels(m) {
   const agent = S.agents.find((a) => a.id === m.agentId);
   const prompt = m.system?.mode === 'prompt' ? S.prompts.find((p) => p.id === m.system.promptId) : null;
-  return configuredModel(agent, prompt);
+  return [agent, prompt];
 }
-const memberModel = (m) => fixedMemberModel(m) || m.model || S.server.manualModel;
-const memberModelLabel = (m) => modelLabel(memberModel(m)) || 'Use manually loaded model';
+const memberModel = (m) => roomTurnModel(cfg(), m, ...memberModels(m), S.server);
+const memberModelLabel = (m) => modelLabel(memberModel(m)) || 'Use loaded model';
 const canSpeak = (m) => !m.muted && !m.left;
 const roomTitle = (id) => S.chats.find((c) => c.id === id)?.title || 'Room';
 // New rooms start with the last room's settings (not its agents).
@@ -68,7 +69,7 @@ function leaveOthers() { flushChat(); flushConfig(); S.chat = null; S.messages =
 
 export function newRoom() {
   leaveOthers();
-  S.room = { id: null, title: 'New room', config: normConfig(lastSetup()), messages: [] };
+  S.room = { id: null, title: 'New room', config: normConfig({ ...lastSetup(), useCharacterSettings: false, thinking: {} }), messages: [] };
   gen = null;
   S.panelOpen = true; S.panelTab = 'chat'; lsSet('panelOpen', '1');
   renderAll();
@@ -196,7 +197,7 @@ function editMember(key) {
   }
   drawLib();
   const dlg = modal(`${m.name} · in this room`, h('div', { class: 'modal-body' },
-    agentEditor(m, commit, { room: true, fixedModel: () => fixedMemberModel(m) }),
+    agentEditor(m, commit, { room: true, showOverrides: cfg().useCharacterSettings, fixedModel: () => configuredModel(...memberModels(m)) }),
     h('div', { class: 'help muted', style: { fontSize: '11.5px', marginTop: '10px' } }, 'Changes apply to this room right away (from the next turn). The saved agent, if it came from your library, stays as it was unless you update it.')), {
     foot: [
       h('button', { class: 'btn danger ghost', onclick: () => { if (confirm(`Remove ${m.name} from this room?`)) { dlg.close(); setConfig((c) => { c.members = c.members.filter((x) => x.key !== key); }); } } }, icon('trash', 14), 'Remove'),
@@ -227,8 +228,15 @@ function popMenu(anchor, items) {
 }
 function addMenu(anchor) {
   popMenu(anchor, [
-    ...S.agents.map((a) => ({ av: a, label: a.name, sub: a.model ? modelLabel(a.model) : 'no model', onclick: () => fromLibrary(a) })),
-    S.agents.length ? '-' : { note: 'No saved agents yet' },
+    ...S.agents.map((a) => ({ av: a, label: a.name, sub: 'Saved agent', onclick: () => fromLibrary(a) })),
+    ...S.prompts.filter((p) => p.character?.enabled).map((p) => {
+      const identity = { ...p.character, name: p.character.name || p.name };
+      return { av: identity, label: identity.name, sub: 'Character card', onclick: () => addMember({
+        ...blankAgent(identity.name), avatar: identity.avatar, emoji: identity.emoji, color: identity.color, voice: identity.voice,
+        system: { mode: 'prompt', promptId: p.id, text: '' },
+      }) };
+    }),
+    '-',
     { icon: 'plus', label: 'New agent', sub: 'just for this room', onclick: newMember },
     { icon: 'users', label: 'Agents library…', onclick: () => openAgents({ onUse: fromLibrary }) },
   ]);
@@ -242,6 +250,8 @@ R.agentsChanged = () => render('panel', 'thread', 'composer');
 R.roomAddAgent = fromLibrary;
 
 // ---------- running ----------
+// A short turn can finish over SSE before its start request returns.
+let runnerRevision = 0;
 const runHere = () => (S.roomRun && S.roomRun.id === S.room?.id ? S.roomRun : null);
 
 async function run(opts) {
@@ -249,7 +259,9 @@ async function run(opts) {
   if (S.h2hRun) return toast('Head to head is running. Stop it first.');
   try {
     if (await ensureSaved() === false) return;
-    S.roomRun = await post(`/api/rooms/${S.room.id}/run`, opts);
+    const revision = runnerRevision;
+    const runner = await post(`/api/rooms/${S.room.id}/run`, { ...opts, activeSettings: activeSettings() });
+    if (revision === runnerRevision) S.roomRun = runner;
   } catch (e) { toast(e.message, 'error'); }
   render('composer', 'sidebar', 'thread');
   R.scrollBottom(true);
@@ -259,7 +271,11 @@ const next = () => run({});
 async function toggleAuto() {
   const r = runHere();
   if (!r) return run({ auto: true });
-  try { S.roomRun = (await post(`/api/rooms/${r.id}/auto`, { auto: !r.auto })) || S.roomRun; } catch (e) { toast(e.message, 'error'); }
+  try {
+    const revision = runnerRevision;
+    const runner = await post(`/api/rooms/${r.id}/auto`, { auto: !r.auto });
+    if (revision === runnerRevision) S.roomRun = runner;
+  } catch (e) { toast(e.message, 'error'); }
   render('composer');
 }
 function stopRoom() {
@@ -283,6 +299,7 @@ R.roomEvent = ({ id, ev, data: d }) => {
   const msgs = here ? S.room.messages : null;
   switch (ev) {
     case 'state':
+      runnerRevision++;
       if (d.runner) S.roomRun = d.runner;
       else if (S.roomRun?.id === id) S.roomRun = null;
       if (!d.runner && here) gen = null;
@@ -390,7 +407,7 @@ function castEl() {
       const stage = cur?.key === m.key ? cur.stage : null;
       return h('button', {
         class: `cast-m ${m.muted ? 'muted' : ''} ${stage ? 'turn' : ''}`, style: { '--c': agentColor(m) },
-        title: `${m.name}\n${memberModel(m) || 'Use manually loaded model'}${m.muted ? '\nMuted: skipped when picking who speaks' : ''}${stage ? `\n${stage === 'load' ? 'Loading their model…' : 'Speaking'}` : ''}\n\nClick to edit`,
+        title: `${m.name}\n${memberModel(m) || 'Use loaded model'}${m.muted ? '\nMuted: skipped when picking who speaks' : ''}${stage ? `\n${stage === 'load' ? 'Loading their model…' : 'Speaking'}` : ''}\n\nClick to edit`,
         onclick: () => editMember(m.key),
       }, avatar(m, 30),
       h('span', { class: 'who' }, h('span', { class: 'nm' }, m.name), h('span', { class: 'mdl' }, memberModelLabel(m))),
@@ -411,7 +428,7 @@ R.roomThread = () => {
   if (!present.length && !S.room.messages.length) {
     kids.push(h('div', { class: 'h2h-empty room-empty' },
       h('h2', null, 'A room for agents'),
-      h('p', null, 'Add a few agents, each with its own model and prompt. They take turns talking to each other, one model in memory at a time.'),
+      h('p', null, 'Add agents or character cards. They take turns using the loaded model, each with their own prompt and view of the conversation.'),
       h('div', { class: 'btn-row', style: { justifyContent: 'center' } },
         h('button', { class: 'btn primary', onclick: (e) => addMenu(e.currentTarget) }, icon('plus', 14), 'Add agents'),
         h('button', { class: 'btn', onclick: () => openAgents({ onUse: fromLibrary }) }, icon('users', 14), 'Agents library'))));
@@ -558,9 +575,9 @@ R.roomComposer = () => {
       }, icon('repeat', 13), r?.auto ? 'Auto: on' : 'Auto'),
       h('button', { class: 'think-chip', title: 'Turn order and other room settings', onclick: openSetup }, ORDERS.find(([k]) => k === c.order)[1]),
       h('button', {
-        class: `think-chip ${t === 'on' ? 'on' : ''}`, title: 'Thinking for every agent: click to cycle each agent\'s own → on → off. Effort and budget are in the side panel.',
+        class: `think-chip ${t === 'on' ? 'on' : ''}`, title: 'Thinking for every agent: click to cycle inherit → on → off. Effort and budget are in the side panel.',
         onclick: () => setConfig((cf) => { const next = { undefined: 'on', on: 'off', off: undefined }[cf.thinking.mode]; cf.thinking = { ...cf.thinking, mode: next }; if (!next) delete cf.thinking.mode; }),
-      }, icon('brain', 14), t ? `Think: ${t} (all)` : 'Think: per agent'),
+      }, icon('brain', 14), t ? `Think: ${t} (all)` : c.useCharacterSettings ? 'Think: per agent' : 'Think: shared'),
       h('div', { class: 'warm room-status' }, ...statusText()),
       r ? h('button', { class: 'send-btn stop', title: 'Stop now', onclick: stopRoom }, icon('stop', 14)) : null,
       h('button', { class: 'send-btn', style: r ? { marginLeft: 0 } : null, title: r ? 'Post (the next turn will see it)' : 'Send, and the next agent replies', onclick: () => send() }, icon('send', 17))));
@@ -602,20 +619,28 @@ R.roomPanel = () => {
   const present = c.members.filter((m) => !m.left), left = c.members.filter((m) => m.left);
   const out = [];
 
+  const shared = sharedModel(S.server);
+  out.push(sec('Generation',
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: c.useCharacterSettings,
+      onchange: (e) => setConfig((cf) => { cf.useCharacterSettings = e.target.checked; }) }), 'Use per-agent settings'),
+    help(c.useCharacterSettings
+      ? 'Each speaker can override the model, samplers and thinking. Click a name to edit.'
+      : shared ? `Everyone shares ${modelLabel(shared)}, its context size and your current settings. Only the prompt and conversation perspective change.`
+        : 'Load a model in the top bar for everyone to share.')));
+
   out.push(sec('Agents',
     present.map((m, i) => h('div', { class: `mem-row ${m.muted ? 'muted' : ''}` },
       avatar(m, 28),
-      h('button', { class: 'grow mem-name', title: `${memberModel(m) || 'Use manually loaded model'}\nClick to edit`, onclick: () => editMember(m.key) },
+      h('button', { class: 'grow mem-name', title: `${memberModel(m) || 'Use loaded model'}\nClick to edit`, onclick: () => editMember(m.key) },
         h('span', { class: 'nm' }, m.name), h('span', { class: 'sub' }, memberModelLabel(m))),
       c.order === 'round' && i > 0 ? h('button', { class: 'icon-btn sm', title: 'Move up (round robin order)', onclick: () => moveUp(m.key) }, icon('send', 13)) : null,
       h('button', { class: `icon-btn sm ${m.muted ? 'active' : ''}`, title: m.muted ? 'Muted: skipped when picking who speaks (Pick still works). Click to unmute.' : 'Mute: skip when picking who speaks', onclick: () => setConfig((cf) => { findMember(cf, m.key).muted = !m.muted; }) }, icon('mute', 14)),
       h('button', { class: 'icon-btn sm', title: 'Edit', onclick: () => editMember(m.key) }, icon('gear', 14)))),
     h('div', { class: 'btn-row' },
-      h('button', { class: 'btn sm', onclick: (e) => addMenu(e.currentTarget) }, icon('plus', 13), 'Add agent'),
+      h('button', { class: 'btn sm', onclick: (e) => addMenu(e.currentTarget) }, icon('plus', 13), 'Add agent or card'),
       h('button', { class: 'btn sm ghost', onclick: () => openAgents({ onUse: fromLibrary }) }, icon('users', 13), 'Agents library')),
     left.length ? h('div', { class: 'left-row' }, h('span', { class: 'muted' }, 'Left the room:'),
-      left.map((m) => h('button', { class: 'btn sm ghost', title: `Bring ${m.name} back`, onclick: () => setConfig((cf) => { findMember(cf, m.key).left = false; }) }, avatar(m, 16), m.name))) : null,
-    help('One model is in memory at a time: each turn loads the speaker\'s model unless it\'s already loaded, so agents sharing a model skip the reload. Each model loads with its own settings (context size etc., gear in the agent editor).')));
+      left.map((m) => h('button', { class: 'btn sm ghost', title: `Bring ${m.name} back`, onclick: () => setConfig((cf) => { findMember(cf, m.key).left = false; }) }, avatar(m, 16), m.name))) : null));
 
   out.push(sec('Turn order',
     h('div', { class: 'field' }, seg(ORDERS, c.order, (v) => setConfig((cf) => { cf.order = v; }))),
@@ -639,11 +664,11 @@ R.roomPanel = () => {
         ? h('textarea', { rows: 5, value: sh.text, placeholder: 'The setting, the topic, the rules: whatever every agent should know', oninput: (e) => setConfig((cf) => { cf.shared.text = e.target.value; }, { rerender: [] }) })
         : h('textarea', { rows: 4, value: shPrompt?.text || '', readOnly: true, style: { opacity: 0.75 } }),
     ] : null,
-    help({ off: 'Each agent uses only its own system prompt.', add: 'Every agent gets this after its own system prompt.', replace: 'Every agent gets this instead of its own system prompt (a saved prompt\'s sampler/thinking overrides apply too).' }[sh.use])));
+    help({ off: 'Each agent uses only its own system prompt.', add: 'Every agent gets this after its own system prompt.', replace: 'Every agent gets this instead of its own system prompt (overrides apply with per-agent settings on).' }[sh.use])));
 
   out.push(sec('Thinking (all agents)',
-    help('On top of each agent\'s own thinking settings. Leave a field on "Each agent" to let them differ.'),
-    thinkingEditor(c.thinking, { mode: 'own', keep: 'own' }, (t) => setConfig((cf) => { cf.thinking = t; }), { inheritLabel: 'Each agent', probe: unionProbe() })));
+    help('These settings apply to everyone in this room.'),
+    thinkingEditor(c.thinking, c.useCharacterSettings ? { mode: 'own', keep: 'own' } : activeSettings()?.thinking || {}, (t) => setConfig((cf) => { cf.thinking = t; }), { inheritLabel: c.useCharacterSettings ? 'Each agent' : 'Inherit', probe: unionProbe() })));
 
   out.push(sec('Room context',
     h('label', { class: 'check', style: { marginBottom: '8px' } }, h('input', { type: 'checkbox', checked: c.preamble.on, onchange: (e) => setConfig((cf) => { cf.preamble.on = e.target.checked; }) }), 'Tell each agent who it is and who\'s in the room'),

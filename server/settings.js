@@ -1,10 +1,11 @@
 // App settings plus the layering rules that decide which sampler values,
 // system prompt and thinking mode a chat actually uses.
+import { generationLayers } from '../public/js/model-choice.js';
 import { promptText, chatSystem } from '../public/js/roleplay.js';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { kvGet, kvSet, profileGet, promptGet, FILES_DIR } from './db.js';
+import { kvGet, kvSet, profileGet, promptGet, agentGet, FILES_DIR } from './db.js';
 import { presetFor } from './presets.js';
 
 // Sampler keys we forward to llama-server. Anything unset is left to the
@@ -115,7 +116,7 @@ function clean(obj) {
 
 // Resolve everything a generation needs for this chat + model.
 // Layers (low → high): server/GGUF defaults, recommended preset, model profile,
-// prompt (if it overrides), chat. `probe` is the loaded template's thinking probe
+// current model settings, optional prompt and agent overrides, chat. `probe` is the loaded template's thinking probe
 // (llama.js): its defaultOn is what "auto" means, and it picks the preset's
 // thinking vs non-thinking values. Without a template switch, on/off mean auto.
 export function resolveChat(chat, modelPath, probe = null) {
@@ -129,17 +130,19 @@ export function resolveChat(chat, modelPath, probe = null) {
   const baseSystem = system;
   system = chatSystem(system, chat, prompt, getSettings().userName);
 
-  const tLayers = { model: cleanThinking(profile.thinking), prompt: prompt?.overrides ? cleanThinking(prompt.thinking) : {}, chat: cleanThinking(chat.thinking) };
-  const thinking = { mode: 'auto', ...tLayers.model, ...tLayers.prompt, ...tLayers.chat };
+  const agent = chat.roleplay?.agentId ? agentGet(chat.roleplay.agentId) : null;
+  const overrides = (field, filter) => generationLayers(chat, prompt, agent, chat.activeSettings, modelPath, field, filter);
+  const tLayers = { model: cleanThinking(profile.thinking), ...overrides('thinking', cleanThinking) };
+  const thinking = Object.assign({ mode: 'auto' }, ...Object.values(tLayers));
   if (probe && !probe.toggle) thinking.mode = 'auto';
   const thinkingOn = thinking.mode === 'on' || (thinking.mode === 'auto' && thinkingDefaultOn);
 
   const preset = modelPath ? presetFor(modelPath, profile.preset) : null;
   const layers = {
     preset: preset ? clean(thinkingOn ? preset.think : preset.noThink) : {},
-    model: clean(profile.sampler), prompt: prompt?.overrides ? clean(prompt.sampler) : {}, chat: clean(chat.sampler),
+    model: clean(profile.sampler), ...overrides('sampler', clean),
   };
-  const sampler = { ...layers.preset, ...layers.model, ...layers.prompt, ...layers.chat };
+  const sampler = Object.assign({}, ...Object.values(layers));
   const source = {};
   for (const [name, l] of Object.entries(layers)) for (const k of Object.keys(l)) source[k] = name;
   for (const [name, l] of Object.entries(tLayers)) for (const k of Object.keys(l)) source[`thinking.${k}`] = name;
